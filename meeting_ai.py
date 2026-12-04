@@ -1,0 +1,818 @@
+import datetime
+import json
+import os
+import re
+import threading
+import time
+import urllib.request
+import wave
+from pathlib import Path
+
+import numpy as np
+
+try:
+    import pyaudiowpatch as pyaudio
+except Exception:
+    pyaudio = None
+
+
+TARGET_SR = 16000
+
+
+def _slugify(text: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9\s_-]+", "", text or "meeting").strip().lower()
+    s = re.sub(r"[\s-]+", "_", s)[:42]
+    return s or "meeting"
+
+
+def _resample_to_16k_mono(pcm_bytes: bytes, channels: int, src_sr: int) -> np.ndarray:
+    """Convert raw int16 PCM bytes to float32 mono 16kHz numpy array."""
+    if not pcm_bytes:
+        return np.zeros(0, dtype=np.float32)
+    arr = np.frombuffer(pcm_bytes, dtype=np.int16).astype(np.float32) / 32768.0
+    if channels > 1:
+        usable = (len(arr) // channels) * channels
+        arr = arr[:usable].reshape(-1, channels).mean(axis=1)
+    if src_sr == TARGET_SR or len(arr) == 0:
+        return arr
+    dst_len = max(1, int(round(len(arr) * TARGET_SR / src_sr)))
+    x_old = np.linspace(0.0, 1.0, len(arr), endpoint=False)
+    x_new = np.linspace(0.0, 1.0, dst_len, endpoint=False)
+    return np.interp(x_new, x_old, arr).astype(np.float32)
+
+
+def _format_ts(seconds: float) -> str:
+    s = max(0, int(seconds))
+    m, sec = divmod(s, 60)
+    h, m = divmod(m, 60)
+    if h > 0:
+        return f"{h:02d}:{m:02d}:{sec:02d}"
+    return f"{m:02d}:{sec:02d}"
+
+
+class MeetingAIAssistant:
+    def __init__(self, base_dir: Path):
+        self.base_dir = base_dir
+        self.meetings_dir = base_dir / "meetings"
+        self.meetings_dir.mkdir(parents=True, exist_ok=True)
+        # Ensure current year folder exists
+        self._year_dir(str(datetime.date.today().year))
+
+        self._lock = threading.Lock()
+        self._state = "idle"  # idle | recording | transcribing | summarizing | done | error
+        self._status_msg = "Siap merekam meeting (Offline / Zoom / GMeet)"
+        self._error = None
+        self._title = ""
+        self._mode = "online"  # online (mic + speaker) | offline (mic only)
+        self._started_at = 0.0
+        self._level = 0.0
+        self._last_meeting_id = None
+
+        self._stop_event = threading.Event()
+        self._rec_thread = None
+        self._mic_chunks = []
+        self._sys_chunks = []
+        self._whisper_model = None
+        self._active_devices = {}
+
+    def get_status(self) -> dict:
+        with self._lock:
+            elapsed = int(time.time() - self._started_at) if self._state == "recording" and self._started_at else 0
+            return {
+                "state": self._state,
+                "message": self._status_msg,
+                "error": self._error,
+                "title": self._title,
+                "mode": self._mode,
+                "elapsed": elapsed,
+                "level": round(self._level, 2),
+                "lastMeetingId": self._last_meeting_id,
+                "devices": dict(self._active_devices),
+                "audioReady": pyaudio is not None,
+            }
+
+    def _year_dir(self, year: str | int) -> Path:
+        y = str(year).strip()
+        if not re.fullmatch(r"\d{4}", y):
+            y = str(datetime.date.today().year)
+        d = self.meetings_dir / y
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _year_audio_dir(self, year: str | int) -> Path:
+        d = self._year_dir(year) / "audio"
+        d.mkdir(parents=True, exist_ok=True)
+        return d
+
+    def _extract_year(self, meeting_id: str, fallback_date: str = "") -> str:
+        for text in (meeting_id or "", fallback_date or ""):
+            m = re.match(r"(\d{4})-", str(text).strip())
+            if m:
+                return m.group(1)
+        return str(datetime.date.today().year)
+
+    def _find_meeting_json(self, meeting_id: str) -> Path | None:
+        safe_id = Path(meeting_id).name
+        yr = self._extract_year(safe_id)
+        cand = self.meetings_dir / yr / f"{safe_id}.json"
+        if cand.exists():
+            return cand
+        root_cand = self.meetings_dir / f"{safe_id}.json"
+        if root_cand.exists():
+            return root_cand
+        for p in self.meetings_dir.glob(f"*/{safe_id}.json"):
+            return p
+        return None
+
+    def list_meetings(self) -> list[dict]:
+        json_files = list(self.meetings_dir.glob("*/2*.json")) + list(self.meetings_dir.glob("*.json"))
+        # Deduplicate & sort newest first by filename (YYYY-MM-DD_HHMM_...)
+        seen = set()
+        unique_files = []
+        for p in sorted(json_files, key=lambda x: x.name, reverse=True):
+            if p.stem not in seen:
+                seen.add(p.stem)
+                unique_files.append(p)
+
+        items = []
+        for p in unique_files[:40]:
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                items.append(
+                    {
+                        "id": data.get("id", p.stem),
+                        "title": data.get("title", p.stem),
+                        "date": data.get("date", ""),
+                        "time": data.get("time", ""),
+                        "mode": data.get("mode", "online"),
+                        "duration": data.get("duration", 0),
+                        "summary": data.get("summary", ""),
+                        "actionCount": len(data.get("actionItems", [])),
+                        "mdFile": data.get("mdFile", ""),
+                        "docxFile": data.get("docxFile", ""),
+                    }
+                )
+            except Exception:
+                continue
+        return items
+
+    def get_meeting(self, meeting_id: str) -> dict | None:
+        p = self._find_meeting_json(meeting_id)
+        if not p:
+            return None
+        try:
+            return json.loads(p.read_text(encoding="utf-8"))
+        except Exception:
+            return None
+
+    def delete_meeting(self, meeting_id: str) -> bool:
+        safe_id = Path(meeting_id).name
+        removed = False
+        jp = self._find_meeting_json(safe_id)
+        search_dirs = [jp.parent] if jp else [self._year_dir(self._extract_year(safe_id)), self.meetings_dir]
+        for folder in search_dirs:
+            for ext in (".json", ".md", ".docx"):
+                p = folder / f"{safe_id}{ext}"
+                if p.exists():
+                    p.unlink(missing_ok=True)
+                    removed = True
+            wav = folder / "audio" / f"{safe_id}.wav"
+            if wav.exists():
+                wav.unlink(missing_ok=True)
+        return removed
+
+    def save_docx_mom(self, record: dict) -> Path:
+        """Generate a polished corporate Minutes of Meeting (.docx) Word document."""
+        from docx import Document
+        from docx.enum.table import WD_TABLE_ALIGNMENT
+        from docx.oxml import OxmlElement, parse_xml
+        from docx.oxml.ns import nsdecls, qn
+        from docx.shared import Cm, Pt, RGBColor
+
+        doc = Document()
+        for sec in doc.sections:
+            sec.top_margin = Cm(1.8)
+            sec.bottom_margin = Cm(1.8)
+            sec.left_margin = Cm(2.0)
+            sec.right_margin = Cm(2.0)
+
+        normal = doc.styles["Normal"]
+        normal.font.name = "Calibri"
+        normal.font.size = Pt(10.5)
+        normal.font.color.rgb = RGBColor(0x1E, 0x29, 0x3B)
+
+        def shade_cell(cell, hex_color: str):
+            tcPr = cell._tc.get_or_add_tcPr()
+            tcPr.append(parse_xml(f'<w:shd {nsdecls("w")} w:fill="{hex_color}"/>'))
+
+        def set_cell_margins(cell, top=90, bottom=90, left=140, right=140):
+            tcPr = cell._tc.get_or_add_tcPr()
+            tcMar = OxmlElement("w:tcMar")
+            for side, val in (("top", top), ("bottom", bottom), ("left", left), ("right", right)):
+                node = OxmlElement(f"w:{side}")
+                node.set(qn("w:w"), str(val))
+                node.set(qn("w:type"), "dxa")
+                tcMar.append(node)
+            tcPr.append(tcMar)
+
+        def set_table_borders(table, color="CBD5E1"):
+            tblPr = table._tbl.tblPr
+            borders = parse_xml(
+                f'<w:tblBorders {nsdecls("w")}>'
+                f'<w:top w:val="single" w:sz="4" w:space="0" w:color="{color}"/>'
+                f'<w:left w:val="single" w:sz="4" w:space="0" w:color="{color}"/>'
+                f'<w:bottom w:val="single" w:sz="4" w:space="0" w:color="{color}"/>'
+                f'<w:right w:val="single" w:sz="4" w:space="0" w:color="{color}"/>'
+                f'<w:insideH w:val="single" w:sz="4" w:space="0" w:color="{color}"/>'
+                f'<w:insideV w:val="single" w:sz="4" w:space="0" w:color="{color}"/>'
+                f"</w:tblBorders>"
+            )
+            tblPr.append(borders)
+
+        # 1. Navy Header Banner
+        banner = doc.add_table(rows=1, cols=1)
+        banner.alignment = WD_TABLE_ALIGNMENT.CENTER
+        bcell = banner.cell(0, 0)
+        shade_cell(bcell, "0F172A")
+        set_cell_margins(bcell, top=160, bottom=160, left=200, right=200)
+        p_kicker = bcell.paragraphs[0]
+        p_kicker.paragraph_format.space_after = Pt(2)
+        rk = p_kicker.add_run("MINUTES OF MEETING (MoM)")
+        rk.bold = True
+        rk.font.size = Pt(9)
+        rk.font.color.rgb = RGBColor(0x38, 0xBD, 0xF8)
+
+        p_title = bcell.add_paragraph()
+        p_title.paragraph_format.space_after = Pt(0)
+        rt = p_title.add_run(record.get("title") or "Meeting Notes")
+        rt.bold = True
+        rt.font.size = Pt(16)
+        rt.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+
+        # 2. Metadata Table
+        spacer = doc.add_paragraph()
+        spacer.paragraph_format.space_before = Pt(4)
+        spacer.paragraph_format.space_after = Pt(4)
+
+        mode_label = (
+            "Zoom / Google Meet (Mic + Audio Sistem)"
+            if record.get("mode", "online") == "online"
+            else "Meeting Offline (Mikrofon)"
+        )
+        participants_list = record.get("participants") or []
+        participants_str = ", ".join(str(p) for p in participants_list if str(p).strip()) or "-"
+        meta_rows = [
+            ("Tanggal & Waktu", f"{record.get('date', '')}, {record.get('time', '')} WIB"),
+            ("Peserta Meeting", participants_str),
+            ("Mode Rekaman", mode_label),
+            ("Durasi Meeting", _format_ts(int(record.get("duration") or 0))),
+            ("Take Action", f"{len(record.get('actionItems') or [])} item tindak lanjut"),
+        ]
+        meta_tbl = doc.add_table(rows=len(meta_rows), cols=2)
+        meta_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        set_table_borders(meta_tbl, color="E2E8F0")
+        for idx, (k, v) in enumerate(meta_rows):
+            c0, c1 = meta_tbl.rows[idx].cells
+            c0.width = Cm(4.5)
+            c1.width = Cm(12.5)
+            shade_cell(c0, "F1F5F9")
+            set_cell_margins(c0, top=60, bottom=60, left=120, right=120)
+            set_cell_margins(c1, top=60, bottom=60, left=120, right=120)
+            r0 = c0.paragraphs[0].add_run(k)
+            r0.bold = True
+            r0.font.size = Pt(9.5)
+            r0.font.color.rgb = RGBColor(0x33, 0x41, 0x55)
+            r1 = c1.paragraphs[0].add_run(v)
+            r1.font.size = Pt(9.5)
+
+        def add_section_heading(text: str):
+            p = doc.add_paragraph()
+            p.paragraph_format.space_before = Pt(12)
+            p.paragraph_format.space_after = Pt(4)
+            r = p.add_run(text)
+            r.bold = True
+            r.font.size = Pt(12)
+            r.font.color.rgb = RGBColor(0x0F, 0x17, 0x2A)
+
+        # 3. Executive Summary Box
+        add_section_heading("1. Ringkasan Eksekutif (Summary)")
+        sum_tbl = doc.add_table(rows=1, cols=1)
+        sum_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+        set_table_borders(sum_tbl, color="BAE6FD")
+        scell = sum_tbl.cell(0, 0)
+        shade_cell(scell, "F0F9FF")
+        set_cell_margins(scell, top=110, bottom=110, left=160, right=160)
+        sp = scell.paragraphs[0]
+        sp.paragraph_format.line_spacing = 1.25
+        sr = sp.add_run(record.get("summary") or "-")
+        sr.font.size = Pt(10.5)
+
+        # 4. Key Points
+        add_section_heading("2. Poin Pembahasan & Keputusan Penting")
+        points = record.get("keyPoints") or []
+        if points:
+            for kp in points:
+                p = doc.add_paragraph(style="List Bullet")
+                p.paragraph_format.space_after = Pt(3)
+                p.add_run(str(kp))
+        else:
+            doc.add_paragraph("Tidak ada poin khusus.").italic = True
+
+        # 5. Action Items Table
+        add_section_heading("3. Take Action (Action Items)")
+        actions = record.get("actionItems") or []
+        if actions:
+            act_tbl = doc.add_table(rows=len(actions) + 1, cols=5)
+            act_tbl.alignment = WD_TABLE_ALIGNMENT.CENTER
+            set_table_borders(act_tbl, color="CBD5E1")
+            headers = ["No", "Tindak Lanjut / Action Item", "PIC", "Target", "Status"]
+            widths = [Cm(1.1), Cm(8.4), Cm(3.3), Cm(2.5), Cm(1.7)]
+            for i, h_text in enumerate(headers):
+                cell = act_tbl.rows[0].cells[i]
+                cell.width = widths[i]
+                shade_cell(cell, "1E293B")
+                set_cell_margins(cell, top=80, bottom=80, left=100, right=100)
+                rh = cell.paragraphs[0].add_run(h_text)
+                rh.bold = True
+                rh.font.size = Pt(9.5)
+                rh.font.color.rgb = RGBColor(0xFF, 0xFF, 0xFF)
+
+            for r_idx, a in enumerate(actions, start=1):
+                vals = [
+                    str(r_idx),
+                    str(a.get("task") or ""),
+                    str(a.get("pic") or "-"),
+                    str(a.get("deadline") or "-"),
+                    "☐ Open",
+                ]
+                for c_idx, val in enumerate(vals):
+                    cell = act_tbl.rows[r_idx].cells[c_idx]
+                    cell.width = widths[c_idx]
+                    if r_idx % 2 == 0:
+                        shade_cell(cell, "F8FAFC")
+                    set_cell_margins(cell, top=70, bottom=70, left=100, right=100)
+                    rv = cell.paragraphs[0].add_run(val)
+                    rv.font.size = Pt(9.5)
+                    if c_idx == 2:
+                        rv.bold = True
+        else:
+            doc.add_paragraph("Belum ada action item spesifik.")
+
+        safe_id = Path(str(record.get("id") or "meeting")).name
+        yr = self._extract_year(safe_id, str(record.get("date") or ""))
+        docx_path = self._year_dir(yr) / f"{safe_id}.docx"
+        doc.save(str(docx_path))
+        return docx_path
+
+    def ensure_docx(self, meeting_id: str) -> Path | None:
+        safe_id = Path(meeting_id).name
+        rec = self.get_meeting(safe_id)
+        if rec and rec.get("docxFile"):
+            p = Path(rec["docxFile"])
+            if p.exists():
+                return p
+        yr = self._extract_year(safe_id)
+        for cand in (self.meetings_dir / yr / f"{safe_id}.docx", self.meetings_dir / f"{safe_id}.docx"):
+            if cand.exists():
+                return cand
+        if not rec:
+            return None
+        return self.save_docx_mom(rec)
+
+    def start_recording(self, title: str = "", mode: str = "online") -> dict:
+        if pyaudio is None:
+            return {"ok": False, "error": "Paket pyaudiowpatch belum terpasang."}
+
+        with self._lock:
+            if self._state in ("recording", "transcribing", "summarizing"):
+                return {"ok": False, "error": f"Sedang dalam proses: {self._state}"}
+            self._state = "recording"
+            self._error = None
+            self._title = (title or "").strip() or f"Meeting {datetime.datetime.now().strftime('%d %b %H:%M')}"
+            self._mode = "offline" if mode == "offline" else "online"
+            self._started_at = time.time()
+            self._level = 0.0
+            self._mic_chunks = []
+            self._sys_chunks = []
+            self._active_devices = {}
+            self._status_msg = (
+                "Merekam Zoom/GMeet (Mic + Speaker)..."
+                if self._mode == "online"
+                else "Merekam Meeting Offline (Mikrofon)..."
+            )
+            self._stop_event.clear()
+
+        self._rec_thread = threading.Thread(target=self._record_worker, daemon=True)
+        self._rec_thread.start()
+        return {"ok": True, "status": self.get_status()}
+
+    def stop_recording(self) -> dict:
+        with self._lock:
+            if self._state != "recording":
+                return {"ok": False, "error": "Tidak sedang merekam."}
+            self._status_msg = "Menyimpan rekaman & memulai transkripsi Whisper AI..."
+        self._stop_event.set()
+        return {"ok": True, "status": self.get_status()}
+
+    def _record_worker(self):
+        pa = None
+        mic_stream = None
+        sys_stream = None
+        mic_buf = []
+        sys_buf = []
+        buf_lock = threading.Lock()
+
+        try:
+            pa = pyaudio.PyAudio()
+
+            # 1. Open default microphone
+            try:
+                mic_info = pa.get_default_input_device_info()
+                mic_sr = int(mic_info.get("defaultSampleRate", 44100))
+                mic_ch = max(1, min(2, int(mic_info.get("maxInputChannels", 1))))
+                self._active_devices["mic"] = mic_info.get("name", "Microphone")
+
+                def mic_cb(in_data, frame_count, time_info, status):
+                    if not self._stop_event.is_set():
+                        samples = _resample_to_16k_mono(in_data, mic_ch, mic_sr)
+                        with buf_lock:
+                            mic_buf.append(samples)
+                        if len(samples):
+                            rms = float(np.sqrt(np.mean(samples * samples)))
+                            with self._lock:
+                                self._level = max(self._level * 0.6, min(1.0, rms * 6.5))
+                    return (None, pyaudio.paContinue)
+
+                mic_stream = pa.open(
+                    format=pyaudio.paInt16,
+                    channels=mic_ch,
+                    rate=mic_sr,
+                    input=True,
+                    input_device_index=int(mic_info["index"]),
+                    frames_per_buffer=1024,
+                    stream_callback=mic_cb,
+                )
+                mic_stream.start_stream()
+            except Exception as e:
+                self._active_devices["mic_error"] = str(e)
+
+            # 2. Open Windows WASAPI loopback (system speaker / Zoom / GMeet audio) when mode == "online"
+            if self._mode == "online":
+                try:
+                    wasapi_info = pa.get_host_api_info_by_type(pyaudio.paWASAPI)
+                    default_speakers = pa.get_device_info_by_index(int(wasapi_info["defaultOutputDevice"]))
+                    loopback_dev = default_speakers
+                    if not default_speakers.get("isLoopbackDevice", False):
+                        for lb in pa.get_loopback_device_info_generator():
+                            if default_speakers["name"] in lb["name"]:
+                                loopback_dev = lb
+                                break
+
+                    sys_sr = int(loopback_dev.get("defaultSampleRate", 48000))
+                    sys_ch = max(1, int(loopback_dev.get("maxInputChannels", 2)))
+                    self._active_devices["speaker"] = loopback_dev.get("name", "System Audio")
+
+                    def sys_cb(in_data, frame_count, time_info, status):
+                        if not self._stop_event.is_set():
+                            samples = _resample_to_16k_mono(in_data, sys_ch, sys_sr)
+                            with buf_lock:
+                                sys_buf.append(samples)
+                            if len(samples):
+                                rms = float(np.sqrt(np.mean(samples * samples)))
+                                with self._lock:
+                                    self._level = max(self._level * 0.6, min(1.0, rms * 6.0))
+                        return (None, pyaudio.paContinue)
+
+                    sys_stream = pa.open(
+                        format=pyaudio.paInt16,
+                        channels=sys_ch,
+                        rate=sys_sr,
+                        input=True,
+                        input_device_index=int(loopback_dev["index"]),
+                        frames_per_buffer=1024,
+                        stream_callback=sys_cb,
+                    )
+                    sys_stream.start_stream()
+                except Exception as e:
+                    self._active_devices["speaker_error"] = str(e)
+
+            if mic_stream is None and sys_stream is None:
+                raise RuntimeError("Tidak ada perangkat mikrofon atau speaker loopback yang bisa dibuka.")
+
+            # Keep recording until stop_recording() is called (also gently decay meter when silent)
+            while not self._stop_event.wait(0.15):
+                with self._lock:
+                    self._level *= 0.82
+
+            duration_sec = max(1, int(time.time() - self._started_at))
+
+            # Cleanly stop audio streams
+            for st in (mic_stream, sys_stream):
+                if st:
+                    try:
+                        st.stop_stream()
+                        st.close()
+                    except Exception:
+                        pass
+            if pa:
+                try:
+                    pa.terminate()
+                except Exception:
+                    pass
+                pa = None
+
+            # Mix mic + speaker cleanly into 16kHz mono WAV
+            with buf_lock:
+                mic_audio = np.concatenate(mic_buf) if mic_buf else np.zeros(0, dtype=np.float32)
+                sys_audio = np.concatenate(sys_buf) if sys_buf else np.zeros(0, dtype=np.float32)
+
+            max_len = max(len(mic_audio), len(sys_audio))
+            if max_len < TARGET_SR // 2:
+                raise RuntimeError("Rekaman terlalu singkat atau tidak ada suara yang tertangkap.")
+
+            mixed = np.zeros(max_len, dtype=np.float32)
+            if len(mic_audio):
+                mixed[: len(mic_audio)] += mic_audio
+            if len(sys_audio):
+                mixed[: len(sys_audio)] += sys_audio
+
+            # Gentle soft peak normalization so both quiet mic & loud Zoom voices stay crystal-clear
+            peak = float(np.max(np.abs(mixed))) if max_len else 0.0
+            if peak > 0.98:
+                mixed = mixed / peak * 0.95
+
+            pcm16 = (np.clip(mixed, -1.0, 1.0) * 32767.0).astype(np.int16)
+
+            now = datetime.datetime.now()
+            meeting_id = f"{now.strftime('%Y-%m-%d_%H%M')}_{_slugify(self._title)}"
+            wav_path = self._year_audio_dir(now.year) / f"{meeting_id}.wav"
+            with wave.open(str(wav_path), "wb") as wf:
+                wf.setnchannels(1)
+                wf.setsampwidth(2)
+                wf.setframerate(TARGET_SR)
+                wf.writeframes(pcm16.tobytes())
+
+            # Process pipeline: Whisper -> Ollama -> Save Markdown + JSON
+            self._process_audio_file(wav_path, meeting_id, self._title, self._mode, duration_sec, now)
+
+        except Exception as e:
+            with self._lock:
+                self._state = "error"
+                self._error = str(e)
+                self._status_msg = f"Gagal: {e}"
+        finally:
+            for st in (mic_stream, sys_stream):
+                if st:
+                    try:
+                        st.stop_stream()
+                        st.close()
+                    except Exception:
+                        pass
+            if pa:
+                try:
+                    pa.terminate()
+                except Exception:
+                    pass
+
+    def _get_whisper_model(self):
+        if self._whisper_model is not None:
+            return self._whisper_model
+        from faster_whisper import WhisperModel
+
+        threads = min(8, os.cpu_count() or 4)
+        # "small" gives strong Indonesian + English accuracy; int8 + multi-thread stays fast locally
+        try:
+            self._whisper_model = WhisperModel("small", device="cpu", compute_type="int8", cpu_threads=threads)
+        except Exception:
+            self._whisper_model = WhisperModel("base", device="cpu", compute_type="int8", cpu_threads=threads)
+        return self._whisper_model
+
+    def _load_wav_as_16k_float32(self, wav_path: Path) -> np.ndarray:
+        """Read PCM WAV directly via stdlib wave -> 16kHz float32 numpy array (bypasses PyAV completely)."""
+        with wave.open(str(wav_path), "rb") as wf:
+            ch = wf.getnchannels()
+            sr = wf.getframerate()
+            frames = wf.readframes(wf.getnframes())
+        return _resample_to_16k_mono(frames, ch, sr)
+
+    def _transcribe(self, wav_path: Path, total_sec: int = 0) -> str:
+        model = self._get_whisper_model()
+        audio_arr = self._load_wav_as_16k_float32(wav_path)
+        segments, _info = model.transcribe(
+            audio_arr,
+            beam_size=1,
+            vad_filter=True,
+            initial_prompt="Rapat kerja Bahasa Indonesia dan English. Ringkasan meeting, proyek, GIS, IUP, MPE, lidar, shapefile, deadline, action item.",
+        )
+        lines = []
+        total_lbl = _format_ts(total_sec) if total_sec else ""
+        for seg in segments:
+            txt = (seg.text or "").strip()
+            if txt:
+                lines.append(f"[{_format_ts(seg.start)}] {txt}")
+                if total_lbl:
+                    with self._lock:
+                        self._status_msg = f"Transkripsi Whisper AI: {_format_ts(seg.end)} / {total_lbl}..."
+        return "\n".join(lines)
+
+    def _pick_ollama_model(self) -> str:
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=4) as r:
+                tags = json.loads(r.read().decode("utf-8"))
+            names = [m.get("name", "") for m in tags.get("models", [])]
+            for pref in ("qwen2.5:latest", "qwen2.5", "llama3:latest", "gemma:latest", "qwen2.5:1.5b"):
+                for n in names:
+                    if n == pref or n.startswith(pref):
+                        return n
+            if names:
+                return names[0]
+        except Exception:
+            pass
+        return "qwen2.5:latest"
+
+    def _summarize_with_ollama(self, title: str, transcript: str) -> dict:
+        if not transcript.strip():
+            return {
+                "participants": [],
+                "summary": "Tidak ada percakapan suara yang terdeteksi pada rekaman ini.",
+                "keyPoints": [],
+                "actionItems": [],
+            }
+
+        model = self._pick_ollama_model()
+        clipped = transcript[:9500]
+        prompt = f"""Kamu adalah asisten notulen rapat profesional berbahasa Indonesia.
+Analisis transkrip rapat berikut untuk meeting berjudul "{title}".
+Catatan: transkrip berasal dari speech-to-text otomatis, jadi perbaiki istilah atau nama yang salah ketik berdasarkan konteks kerja.
+
+WAJIB isi keempat bagian berikut secara konkret berdasarkan isi transkrip:
+1. "participants": daftar unik nama peserta atau tim yang disebut/terlibat dalam rapat (mis. "Pak Budi", "Bu Sari", "Tim Produk", "Tim Operasional").
+2. "summary": 3-4 kalimat ringkasan eksekutif dalam Bahasa Indonesia yang rapi dan jelas.
+3. "keyPoints": 3 sampai 6 poin pembahasan & keputusan penting yang dibahas dalam rapat.
+4. "actionItems": 2 sampai 6 tindak lanjut konkret (termasuk komitmen implisit seperti siapa yang akan kirim data, membuat dashboard/database, menambahkan detail, memverifikasi, atau koordinasi).
+
+Balas HANYA dalam format JSON valid persis seperti ini:
+{{
+  "participants": ["Nama / Tim 1", "Nama / Tim 2"],
+  "summary": "...",
+  "keyPoints": [
+    "Poin penting 1",
+    "Poin penting 2"
+  ],
+  "actionItems": [
+    {{"task": "Tindak lanjut konkret", "pic": "Nama orang atau Tim (mis. Tim Produk / Pak Budi)", "deadline": "Target waktu jika disebut, atau -"}}
+  ]
+}}
+
+Transkrip Rapat:
+{clipped}
+"""
+        req_body = json.dumps(
+            {
+                "model": model,
+                "prompt": prompt,
+                "stream": False,
+                "format": "json",
+                "options": {"temperature": 0.2, "num_ctx": 4096},
+            }
+        ).encode("utf-8")
+
+        req = urllib.request.Request(
+            "http://127.0.0.1:11434/api/generate",
+            data=req_body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=240) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        text = (raw.get("response") or "").strip()
+        try:
+            parsed = json.loads(text)
+        except Exception:
+            m = re.search(r"\{.*\}", text, re.S)
+            parsed = json.loads(m.group(0)) if m else {"summary": text, "keyPoints": [], "actionItems": []}
+
+        participants = []
+        seen_p = set()
+        for p in parsed.get("participants") or []:
+            ps = str(p).strip()
+            if ps and ps.lower() not in seen_p:
+                seen_p.add(ps.lower())
+                participants.append(ps)
+
+        summary = str(parsed.get("summary") or "").strip()
+        key_points = [str(x).strip() for x in (parsed.get("keyPoints") or []) if str(x).strip()]
+        action_items = []
+        for a in parsed.get("actionItems") or []:
+            if isinstance(a, dict) and a.get("task"):
+                action_items.append(
+                    {
+                        "task": str(a.get("task", "")).strip(),
+                        "pic": str(a.get("pic", "-") or "-").strip(),
+                        "deadline": str(a.get("deadline", "-") or "-").strip(),
+                    }
+                )
+            elif isinstance(a, str) and a.strip():
+                action_items.append({"task": a.strip(), "pic": "-", "deadline": "-"})
+
+        return {
+            "model": model,
+            "participants": participants,
+            "summary": summary or "Ringkasan berhasil dibuat.",
+            "keyPoints": key_points,
+            "actionItems": action_items,
+        }
+
+    def _process_audio_file(
+        self,
+        wav_path: Path,
+        meeting_id: str,
+        title: str,
+        mode: str,
+        duration_sec: int,
+        now: datetime.datetime,
+    ):
+        with self._lock:
+            self._state = "transcribing"
+            self._status_msg = "Transkripsi suara dengan Whisper AI lokal..."
+
+        transcript = self._transcribe(wav_path, total_sec=duration_sec)
+
+        with self._lock:
+            self._state = "summarizing"
+            self._status_msg = "Membuat Summary & Action Items dengan Ollama AI..."
+
+        try:
+            ai = self._summarize_with_ollama(title, transcript)
+        except Exception as e:
+            ai = {
+                "model": "offline",
+                "summary": f"Transkrip selesai, namun Ollama gagal dihubungi ({e}). Pastikan Ollama berjalan.",
+                "keyPoints": [],
+                "actionItems": [],
+            }
+
+        participants_str = ", ".join(ai.get("participants") or []) or "-"
+        md_lines = [
+            f"# {title}",
+            f"- **Tanggal**: {now.strftime('%d %B %Y, %H:%M WIB')}",
+            f"- **Peserta**: {participants_str}",
+            f"- **Mode**: {'Zoom / GMeet (Mic + Speaker)' if mode == 'online' else 'Meeting Offline (Mic)'}",
+            f"- **Durasi**: {_format_ts(duration_sec)}",
+            f"- **AI Model**: Whisper Local + Ollama `{ai.get('model', 'qwen2.5')}`",
+            "",
+            "## Ringkasan (Summary)",
+            ai.get("summary", ""),
+            "",
+            "## Poin Penting & Keputusan",
+        ]
+        if ai.get("keyPoints"):
+            for kp in ai["keyPoints"]:
+                md_lines.append(f"- {kp}")
+        else:
+            md_lines.append("- *(Tidak ada poin khusus)*")
+
+        md_lines.extend(["", "## Take Action (Action Items)"])
+        if ai.get("actionItems"):
+            for item in ai["actionItems"]:
+                pic = f" — **PIC**: {item['pic']}" if item.get("pic") and item["pic"] != "-" else ""
+                dl = f" *(Target: {item['deadline']})*" if item.get("deadline") and item["deadline"] != "-" else ""
+                md_lines.append(f"- [ ] {item['task']}{pic}{dl}")
+        else:
+            md_lines.append("- *(Belum ada action item spesifik)*")
+
+        md_lines.extend(["", "## Transkrip Lengkap", "```text", transcript or "(Kosong)", "```", ""])
+
+        year_dir = self._year_dir(now.year)
+        md_path = year_dir / f"{meeting_id}.md"
+        md_path.write_text("\n".join(md_lines), encoding="utf-8")
+
+        record = {
+            "id": meeting_id,
+            "title": title,
+            "date": now.strftime("%Y-%m-%d"),
+            "time": now.strftime("%H:%M"),
+            "mode": mode,
+            "duration": duration_sec,
+            "model": ai.get("model", "qwen2.5"),
+            "participants": ai.get("participants", []),
+            "summary": ai.get("summary", ""),
+            "keyPoints": ai.get("keyPoints", []),
+            "actionItems": ai.get("actionItems", []),
+            "transcript": transcript,
+            "mdFile": str(md_path),
+            "audioFile": str(wav_path),
+        }
+        try:
+            docx_path = self.save_docx_mom(record)
+            record["docxFile"] = str(docx_path)
+        except Exception:
+            record["docxFile"] = ""
+
+        json_path = year_dir / f"{meeting_id}.json"
+        json_path.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        with self._lock:
+            self._state = "done"
+            self._last_meeting_id = meeting_id
+            self._status_msg = f"Selesai! Word (.docx) & {len(record['actionItems'])} action items siap."

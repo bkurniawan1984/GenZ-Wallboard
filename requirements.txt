@@ -1,0 +1,7 @@
+pywin32
+pillow
+python-dateutil
+numpy
+pyaudiowpatch
+faster-whisper
+python-docx

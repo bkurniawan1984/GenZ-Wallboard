@@ -1,0 +1,2271 @@
+(() => {
+  const DAYS_ID = ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'];
+  const MONTHS_ID = [
+    'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+    'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
+  ];
+
+  const MOODS = [
+    '🔥 Locked In',
+    '☕ Chill Mode',
+    '🎧 Deep Work',
+    '✨ Creative Flow',
+    '🌿 Slow & Steady',
+    '🌙 Late Night Vibe',
+  ];
+
+  const EFFECTS = [
+    { id: 'sunbeams', label: '🌿 Sunbeams' },
+    { id: 'mist', label: '🌫️ Mist' },
+    { id: 'leaves', label: '🍃 Leaves' },
+    { id: 'fireflies', label: '✨ Fireflies' },
+    { id: 'rain', label: '🌧️ Rain' },
+    { id: 'petals', label: '🌸 Petals' },
+    { id: 'aurora', label: '🌌 Aurora' },
+    { id: 'clean', label: '⚡ Clean' },
+  ];
+
+  const WP_MODES = [
+    { id: 'nature', label: '🌿 NATURE' },
+    { id: 'bing', label: '🌍 DAILY' },
+    { id: 'all', label: '✨ ALL' },
+  ];
+
+  const RADIO_STATIONS = [
+    { id: 'delta',    name: 'Delta FM',        freq: '99.1 FM',  tag: 'Lagu Enak & Santai',    url: 'https://stream.rcs.revma.com/k02rmq48kxcwv' },
+    { id: 'female',   name: 'FeMale Radio',    freq: '97.9 FM',  tag: 'Love, Life & Music',    url: 'https://stream.rcs.revma.com/9thenqqd2ncwv' },
+    { id: 'prambors', name: 'Prambors FM',     freq: '102.2 FM', tag: 'Gen-Z Hits & Pop',      url: 'https://stream.rcs.revma.com/h77wwp48kxcwv' },
+    { id: 'hardrock', name: 'Hard Rock FM',    freq: '87.6 FM',  tag: 'Lifestyle & Hits',      url: 'https://n06.radiojar.com/7csmg90fuqruv' },
+    { id: 'genfm',    name: 'Gen FM',          freq: '98.7 FM',  tag: 'Suara Musik Terkini',   url: 'https://ic2.mari.co.id:8443/genfm' },
+    { id: 'jakfm',    name: 'Jak FM',          freq: '101.0 FM', tag: 'Musik Terbaik Jakarta', url: 'https://ic2.mari.co.id:8443/jakfm' },
+    { id: 'iradio',   name: 'I-Radio Jakarta', freq: '89.6 FM',  tag: '100% Musik Indonesia',  url: 'https://stream.radiojar.com/4ywdgup3bnzuv' },
+    { id: 'kisfm',    name: 'KIS FM',          freq: '95.1 FM',  tag: 'Top 40 & Upbeat',       url: 'https://stream.radiokis.id/kisfm2' },
+    { id: 'mustang',  name: 'Mustang FM',      freq: '88.0 FM',  tag: 'All-Time Hits',         url: 'https://ic2.mari.co.id:8443/mustangfm' },
+    { id: 'elshinta', name: 'Radio Elshinta',  freq: '90.0 FM',  tag: 'News & Talk Indonesia', url: 'https://stream-ssl.arenastreaming.com:8000/jakarta' },
+  ];
+
+  const NOTE_COLORS = [
+    { id: 'butter', hex: '#fde8a5' },
+    { id: 'matcha', hex: '#bae7c9' },
+    { id: 'blush', hex: '#fdc6da' },
+    { id: 'sky', hex: '#b8e1fd' },
+    { id: 'lavender', hex: '#d9c6fe' },
+    { id: 'peach', hex: '#ffceb3' },
+  ];
+
+  const QUOTES = [
+    { text: 'Small consistent steps every day beat random bursts of perfection.', author: 'Daily Desk Reminder' },
+    { text: 'Protect your energy, romanticize your routine, and ship the work.', author: 'Gen-Z Studio' },
+    { text: 'Done is louder than perfect. Mulai dulu, rapikan sambil jalan.', author: 'Creative Fuel' },
+    { text: 'Your future self is watching you right now — make them proud.', author: 'Focus Note' },
+    { text: 'Istirahat sebentar itu bagian dari produktivitas, bukan kemunduran.', author: 'Mindful Work' },
+    { text: 'Stay curious, stay hydrated, and keep building cool things.', author: 'Desk Mantra' },
+    { text: 'One focused hour beats five distracted ones. Lock in!', author: 'Deep Work' },
+    { text: 'Breathe in calm, breathe out rush. Kamu nggak telat, kamu lagi proses.', author: 'Gentle Pace' },
+  ];
+
+  let state = {
+    theme: 'bento-glass',
+    userName: 'Bestie',
+    clock24h: true,
+    effect: 'sunbeams',
+    kenBurns: true,
+    wallpaperMode: 'nature',
+    dimLevel: 24,
+    blurLevel: 0,
+    cardOpacity: 34,
+    noteOpacity: 72,
+    cardBlur: 18,
+    notesLayout: 'compact',
+    mood: '🔥 Locked In',
+    customQuote: '',
+    noteFont: 'hand',
+    notes: [],
+    todos: [],
+    weeklyTodos: {},
+    events: {},
+    gcalUrls: [],
+    wallpaperIndex: 0,
+  };
+
+  let gcalEventsByDate = {};
+  let gcalStatus = { configured: false, count: 0, syncedAt: '', error: null };
+
+  let saveTimer = null;
+  let activeWpLayer = 'a';
+  let lastKnownDateKey = dateKey(new Date());
+  let calViewYear = new Date().getFullYear();
+  let calViewMonth = new Date().getMonth();
+  let selectedDateKey = dateKey(new Date());
+  let quoteOffset = 0;
+
+  // Pomodoro state
+  let pomoDuration = 25 * 60;
+  let pomoRemaining = pomoDuration;
+  let pomoRunning = false;
+  let pomoInterval = null;
+
+  // -------------------- Helpers --------------------
+  function dateKey(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+  }
+
+  function escapeHtml(str) {
+    return String(str)
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  }
+
+  function scheduleSave() {
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => {
+      fetch('/api/state', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(state),
+      }).catch(() => {});
+    }, 320);
+  }
+
+  // -------------------- Clock & Date --------------------
+  function updateClock() {
+    const now = new Date();
+    const h24 = now.getHours();
+    const min = String(now.getMinutes()).padStart(2, '0');
+    const sec = String(now.getSeconds()).padStart(2, '0');
+
+    document.getElementById('clock-hour').textContent = String(h24).padStart(2, '0');
+    document.getElementById('clock-min').textContent = min;
+    document.getElementById('clock-sec').textContent = sec;
+
+    const dayName = DAYS_ID[now.getDay()];
+    const monthName = MONTHS_ID[now.getMonth()];
+    document.getElementById('date-line').textContent = `${dayName}, ${now.getDate()} ${monthName} ${now.getFullYear()}`;
+
+    // Dynamic greeting
+    let greet = 'Halo';
+    if (h24 >= 4 && h24 < 11) greet = 'Selamat pagi';
+    else if (h24 >= 11 && h24 < 15) greet = 'Selamat siang';
+    else if (h24 >= 15 && h24 < 19) greet = 'Selamat sore';
+    else greet = 'Selamat malam';
+    const name = (state.userName || 'Bestie').trim();
+    document.getElementById('greeting-text').textContent = `${greet}, ${name} ✨`;
+
+    // Day progress
+    const secInDay = h24 * 3600 + now.getMinutes() * 60 + now.getSeconds();
+    const dayPct = Math.round((secInDay / 86400) * 100);
+    document.getElementById('day-pct').textContent = `${dayPct}%`;
+    document.getElementById('day-bar').style.width = `${dayPct}%`;
+
+    // Year progress
+    const startYear = new Date(now.getFullYear(), 0, 1);
+    const nextYear = new Date(now.getFullYear() + 1, 0, 1);
+    const yearPct = Math.round(((now - startYear) / (nextYear - startYear)) * 100);
+    document.getElementById('year-label').textContent = `Tahun ${now.getFullYear()}`;
+    document.getElementById('year-pct').textContent = `${yearPct}%`;
+    document.getElementById('year-bar').style.width = `${yearPct}%`;
+
+    // Automatic Midnight Rollover: refresh calendar, daily quote & daily wallpaper!
+    const currentKey = dateKey(now);
+    if (currentKey !== lastKnownDateKey) {
+      lastKnownDateKey = currentKey;
+      selectedDateKey = currentKey;
+      calViewYear = now.getFullYear();
+      calViewMonth = now.getMonth();
+      renderCalendar();
+      renderTodos();
+      loadNews(currentNewsCat, true);
+      loadDailyWallpaper(true);
+    }
+  }
+
+  // -------------------- Daily Wallpaper --------------------
+  function applyWallpaperVisuals() {
+    const stage = document.getElementById('wallpaper-stage');
+    stage.classList.toggle('ken-burns', !!state.kenBurns);
+
+    const dim = Number(state.dimLevel ?? 24) / 100;
+    const overlay = document.getElementById('wp-overlay');
+    overlay.style.background = `linear-gradient(180deg, rgba(8,10,18,${(dim + 0.06).toFixed(2)}) 0%, rgba(8,10,18,${Math.max(0, dim - 0.08).toFixed(2)}) 50%, rgba(8,10,18,${(dim + 0.12).toFixed(2)}) 100%)`;
+
+    const blurPx = Number(state.blurLevel ?? 0);
+    const f = blurPx > 0 ? `blur(${blurPx}px)` : 'none';
+    document.getElementById('wp-a').style.filter = f;
+    document.getElementById('wp-b').style.filter = f;
+    const vid = document.getElementById('wp-video');
+    if (vid) vid.style.filter = f;
+  }
+
+  function updateWallpaperModeBadge() {
+    const btn = document.getElementById('wp-mode-btn');
+    if (!btn) return;
+    const info = WP_MODES.find((m) => m.id === (state.wallpaperMode || 'nature')) || WP_MODES[0];
+    btn.textContent = info.label;
+  }
+
+  function crossfadeWallpaper(url, title, mediaType = 'image') {
+    document.getElementById('wp-title').textContent = title || 'Nature Live Wallpaper';
+    const layerA = document.getElementById('wp-a');
+    const layerB = document.getElementById('wp-b');
+    const vid = document.getElementById('wp-video');
+
+    if (!url) {
+      layerA.classList.remove('active');
+      layerB.classList.remove('active');
+      if (vid) { vid.classList.remove('active'); vid.pause(); }
+      return;
+    }
+
+    if (mediaType === 'video' && vid) {
+      if (vid.src !== new URL(url, window.location.origin).href) {
+        vid.src = url;
+      }
+      vid.play().catch(() => {});
+      vid.classList.add('active');
+      layerA.classList.remove('active');
+      layerB.classList.remove('active');
+      return;
+    }
+
+    if (vid) {
+      vid.classList.remove('active');
+      vid.pause();
+    }
+
+    const preload = new Image();
+    preload.onload = () => {
+      const nextEl = activeWpLayer === 'a' ? layerB : layerA;
+      const curEl = activeWpLayer === 'a' ? layerA : layerB;
+      nextEl.style.backgroundImage = `url("${url}")`;
+      nextEl.classList.add('active');
+      curEl.classList.remove('active');
+      activeWpLayer = activeWpLayer === 'a' ? 'b' : 'a';
+    };
+    preload.src = url;
+  }
+
+  async function loadDailyWallpaper(force = false) {
+    try {
+      const mode = state.wallpaperMode || 'nature';
+      const res = await fetch(`/api/wallpaper/today?mode=${encodeURIComponent(mode)}${force ? '&force=1' : ''}`);
+      const wp = await res.json();
+      crossfadeWallpaper(wp.url, wp.title, wp.mediaType || 'image');
+    } catch {
+      document.getElementById('wp-title').textContent = 'Ambient Aurora Mesh';
+    }
+  }
+
+  async function nextWallpaper() {
+    const btn = document.getElementById('next-wp-btn');
+    btn.style.transform = 'rotate(360deg)';
+    setTimeout(() => { btn.style.transform = ''; }, 450);
+    try {
+      const res = await fetch('/api/wallpaper/next', { method: 'POST' });
+      const wp = await res.json();
+      state.wallpaperIndex = wp.index ?? 0;
+      crossfadeWallpaper(wp.url, wp.title, wp.mediaType || 'image');
+    } catch {}
+  }
+
+  async function cycleWallpaperMode() {
+    const idx = WP_MODES.findIndex((m) => m.id === (state.wallpaperMode || 'nature'));
+    const nextMode = WP_MODES[(idx + 1) % WP_MODES.length].id;
+    state.wallpaperMode = nextMode;
+    updateWallpaperModeBadge();
+    try {
+      const res = await fetch('/api/wallpaper/mode', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode: nextMode }),
+      });
+      const wp = await res.json();
+      state.wallpaperIndex = wp.index ?? 0;
+      crossfadeWallpaper(wp.url, wp.title, wp.mediaType || 'image');
+    } catch {}
+  }
+
+  // -------------------- Weather Badge --------------------
+  function weatherEmoji(code, isDay) {
+    if (code === 0) return isDay ? '☀️' : '🌙';
+    if (code <= 3) return isDay ? '⛅' : '☁️';
+    if (code <= 48) return '🌫️';
+    if (code <= 67) return '🌧️';
+    if (code <= 77) return '❄️';
+    if (code <= 82) return '🌦️';
+    return '⛈️';
+  }
+
+  async function loadWeather() {
+    try {
+      const res = await fetch('/api/weather');
+      const w = await res.json();
+      if (w && w.ok) {
+        document.getElementById('weather-icon').textContent = weatherEmoji(w.code, w.isDay);
+        document.getElementById('weather-text').textContent = `${w.temp}°C · ${w.city}`;
+        document.getElementById('weather-pill').classList.remove('hidden');
+      }
+    } catch {}
+  }
+
+  // -------------------- Theme & Mood --------------------
+  function applyTheme(theme) {
+    state.theme = theme;
+    document.documentElement.setAttribute('data-theme', theme);
+    document.querySelectorAll('.theme-dot').forEach((dot) => {
+      dot.classList.toggle('active', dot.dataset.theme === theme);
+    });
+  }
+
+  function renderMood() {
+    document.getElementById('mood-text').textContent = state.mood || MOODS[0];
+  }
+
+  // -------------------- Live Indonesia News --------------------
+  let currentNewsCat = 'top';
+
+  async function loadNews(cat = currentNewsCat, force = false) {
+    currentNewsCat = cat;
+    document.querySelectorAll('.news-tab').forEach((tab) => {
+      tab.classList.toggle('active', tab.dataset.cat === currentNewsCat);
+    });
+
+    const listEl = document.getElementById('news-list');
+    if (!listEl) return;
+    if (force) {
+      const btn = document.getElementById('refresh-news-btn');
+      if (btn) {
+        btn.style.transform = 'rotate(360deg)';
+        setTimeout(() => { btn.style.transform = ''; }, 420);
+      }
+    }
+
+    try {
+      const res = await fetch(`/api/news?cat=${encodeURIComponent(currentNewsCat)}${force ? '&force=1' : ''}`);
+      const data = await res.json();
+      const items = data.items || [];
+      if (items.length === 0) {
+        listEl.innerHTML = `<div class="agenda-empty">Belum dapat memuat berita — coba klik ↻ lagi.</div>`;
+        return;
+      }
+      listEl.innerHTML = '';
+      items.forEach((item) => {
+        const card = document.createElement('button');
+        card.className = 'news-item';
+        card.title = `${item.title} (${item.source})`;
+        card.innerHTML = `
+          <div class="news-headline">${escapeHtml(item.title)}</div>
+          <div class="news-meta">
+            <span class="news-source">${escapeHtml(item.source)}</span>
+            <span class="news-time">${escapeHtml(item.timeAgo || '')}</span>
+          </div>
+        `;
+        card.addEventListener('click', () => {
+          if (item.link) {
+            fetch('/api/open-url', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: item.link }),
+            }).catch(() => {});
+          }
+        });
+        listEl.appendChild(card);
+      });
+    } catch {
+      listEl.innerHTML = `<div class="agenda-empty">Offline — berita akan dimuat saat terhubung internet.</div>`;
+    }
+  }
+
+  // -------------------- Pomodoro Focus Timer --------------------
+  const RING_CIRC = 2 * Math.PI * 50;
+
+  function playGentleChime() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const notes = [523.25, 659.25, 783.99];
+      notes.forEach((freq, i) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + i * 0.16;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.14, start + 0.05);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.9);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.95);
+      });
+    } catch {}
+  }
+
+  function updatePomoUI() {
+    const m = String(Math.floor(pomoRemaining / 60)).padStart(2, '0');
+    const s = String(pomoRemaining % 60).padStart(2, '0');
+    document.getElementById('pomo-time').textContent = `${m}:${s}`;
+
+    const ratio = 1 - pomoRemaining / Math.max(pomoDuration, 1);
+    document.getElementById('pomo-ring-fg').style.strokeDashoffset = (RING_CIRC * ratio).toFixed(2);
+    document.getElementById('pomo-toggle').textContent = pomoRunning ? 'Jeda' : 'Mulai';
+  }
+
+  function startStopPomo() {
+    if (pomoRunning) {
+      pomoRunning = false;
+      clearInterval(pomoInterval);
+      document.getElementById('pomo-status').textContent = 'Dijeda sebentar ☕';
+    } else {
+      if (pomoRemaining <= 0) pomoRemaining = pomoDuration;
+      pomoRunning = true;
+      document.getElementById('pomo-status').textContent = 'Mode fokus aktif — you got this 🔥';
+      pomoInterval = setInterval(() => {
+        pomoRemaining -= 1;
+        if (pomoRemaining <= 0) {
+          pomoRemaining = 0;
+          pomoRunning = false;
+          clearInterval(pomoInterval);
+          document.getElementById('pomo-status').textContent = 'Sesi selesai! Waktunya istirahat 🎉';
+          playGentleChime();
+        }
+        updatePomoUI();
+      }, 1000);
+    }
+    updatePomoUI();
+  }
+
+  function resetPomo(minutes = null) {
+    pomoRunning = false;
+    clearInterval(pomoInterval);
+    if (minutes !== null) pomoDuration = minutes * 60;
+    pomoRemaining = pomoDuration;
+    document.getElementById('pomo-status').textContent =
+      pomoDuration >= 1500 ? 'Siap untuk deep work ✨' : 'Waktunya recharge sebentar 🌿';
+    updatePomoUI();
+  }
+
+  // -------------------- Sticky Notes Wallboard --------------------
+  let draggedNoteId = null;
+
+  function renderNotes() {
+    const grid = document.getElementById('notes-grid');
+    grid.classList.toggle('font-sans', state.noteFont === 'sans');
+    document.getElementById('note-font-btn').textContent = state.noteFont === 'sans' ? 'Aa Clean' : 'Aa Hand';
+
+    // Sort pinned notes first while keeping relative order
+    const sorted = [...state.notes].sort((a, b) => Number(!!b.pinned) - Number(!!a.pinned));
+    document.getElementById('notes-count').textContent = `${sorted.length} notes`;
+
+    grid.innerHTML = '';
+    sorted.forEach((note) => {
+      const card = document.createElement('div');
+      card.className = 'sticky-note';
+      card.dataset.color = note.color || 'butter';
+      card.dataset.id = note.id;
+      card.draggable = true;
+      card.style.setProperty('--tilt', `${note.tilt ?? 0}deg`);
+
+      const colorsHtml = NOTE_COLORS.map(
+        (c) =>
+          `<button class="note-color-dot" data-color="${c.id}" style="background:${c.hex}" title="Ubah warna"></button>`
+      ).join('');
+
+      card.innerHTML = `
+        <div class="note-top-bar">
+          <input class="note-title-input" type="text" placeholder="Judul catatan..." value="${escapeHtml(note.title || '')}" />
+        </div>
+        <textarea class="note-body-input" placeholder="Tulis catatan, ide, atau pengingat di sini...">${escapeHtml(note.body || '')}</textarea>
+        <div class="note-footer">
+          <div class="note-colors">${colorsHtml}</div>
+          <div class="note-actions">
+            <button class="note-btn pin-btn ${note.pinned ? 'pinned' : ''}" title="Sematkan ke atas">📌</button>
+            <button class="note-btn del-btn" title="Hapus sticky note">✕</button>
+          </div>
+        </div>
+      `;
+
+      const titleInput = card.querySelector('.note-title-input');
+      const bodyInput = card.querySelector('.note-body-input');
+
+      titleInput.addEventListener('input', (e) => {
+        note.title = e.target.value;
+        note.updatedAt = new Date().toISOString();
+        scheduleSave();
+      });
+
+      bodyInput.addEventListener('input', (e) => {
+        note.body = e.target.value;
+        note.updatedAt = new Date().toISOString();
+        scheduleSave();
+      });
+
+      // Prevent drag when typing inside inputs
+      [titleInput, bodyInput].forEach((el) => {
+        el.addEventListener('mousedown', () => { card.draggable = false; });
+        el.addEventListener('mouseup', () => { card.draggable = true; });
+        el.addEventListener('blur', () => { card.draggable = true; });
+      });
+
+      card.querySelectorAll('.note-color-dot').forEach((dot) => {
+        dot.addEventListener('click', () => {
+          note.color = dot.dataset.color;
+          card.dataset.color = note.color;
+          scheduleSave();
+        });
+      });
+
+      card.querySelector('.pin-btn').addEventListener('click', () => {
+        note.pinned = !note.pinned;
+        scheduleSave();
+        renderNotes();
+      });
+
+      card.querySelector('.del-btn').addEventListener('click', () => {
+        state.notes = state.notes.filter((n) => n.id !== note.id);
+        scheduleSave();
+        renderNotes();
+      });
+
+      // Drag and drop reorder
+      card.addEventListener('dragstart', () => {
+        draggedNoteId = note.id;
+        card.classList.add('dragging');
+      });
+      card.addEventListener('dragend', () => {
+        draggedNoteId = null;
+        card.classList.remove('dragging');
+        document.querySelectorAll('.sticky-note.drag-over').forEach((el) => el.classList.remove('drag-over'));
+      });
+      card.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (draggedNoteId && draggedNoteId !== note.id) {
+          card.classList.add('drag-over');
+        }
+      });
+      card.addEventListener('dragleave', () => card.classList.remove('drag-over'));
+      card.addEventListener('drop', (e) => {
+        e.preventDefault();
+        card.classList.remove('drag-over');
+        if (!draggedNoteId || draggedNoteId === note.id) return;
+        const fromIdx = state.notes.findIndex((n) => n.id === draggedNoteId);
+        const toIdx = state.notes.findIndex((n) => n.id === note.id);
+        if (fromIdx === -1 || toIdx === -1) return;
+        const [moved] = state.notes.splice(fromIdx, 1);
+        state.notes.splice(toIdx, 0, moved);
+        scheduleSave();
+        renderNotes();
+      });
+
+      grid.appendChild(card);
+    });
+  }
+
+  function addNewNote() {
+    const colorPool = NOTE_COLORS.map((c) => c.id);
+    const color = colorPool[state.notes.length % colorPool.length];
+    const tilt = Number(((Math.random() * 2.6) - 1.3).toFixed(2));
+    const newNote = {
+      id: `note-${Date.now()}`,
+      title: '',
+      body: '',
+      color,
+      pinned: false,
+      tilt,
+      updatedAt: new Date().toISOString(),
+    };
+    state.notes.unshift(newNote);
+    scheduleSave();
+    renderNotes();
+    const firstInput = document.querySelector(`.sticky-note[data-id="${newNote.id}"] .note-title-input`);
+    if (firstInput) firstInput.focus();
+  }
+
+  // -------------------- Interactive Calendar + Agenda --------------------
+  function renderCalendar() {
+    document.getElementById('cal-month-title').textContent = `${MONTHS_ID[calViewMonth]} ${calViewYear}`;
+    const container = document.getElementById('cal-days');
+    container.innerHTML = '';
+
+    const todayStr = dateKey(new Date());
+    const firstOfMonth = new Date(calViewYear, calViewMonth, 1);
+    // Monday-first grid: Mon=0 .. Sun=6
+    const startOffset = (firstOfMonth.getDay() + 6) % 7;
+    const daysInMonth = new Date(calViewYear, calViewMonth + 1, 0).getDate();
+    const prevMonthDays = new Date(calViewYear, calViewMonth, 0).getDate();
+
+    const totalCells = Math.ceil((startOffset + daysInMonth) / 7) * 7;
+
+    for (let i = 0; i < totalCells; i++) {
+      let cellDate;
+      let otherMonth = false;
+      if (i < startOffset) {
+        cellDate = new Date(calViewYear, calViewMonth - 1, prevMonthDays - startOffset + i + 1);
+        otherMonth = true;
+      } else if (i >= startOffset + daysInMonth) {
+        cellDate = new Date(calViewYear, calViewMonth + 1, i - (startOffset + daysInMonth) + 1);
+        otherMonth = true;
+      } else {
+        cellDate = new Date(calViewYear, calViewMonth, i - startOffset + 1);
+      }
+
+      const key = dateKey(cellDate);
+      const localEvents = state.events[key] || [];
+      const googleEvents = gcalEventsByDate[key] || [];
+      const dow = cellDate.getDay();
+      const isWeekend = dow === 0 || dow === 6;
+
+      const btn = document.createElement('button');
+      btn.className = 'cal-day';
+      if (otherMonth) btn.classList.add('other-month');
+      if (isWeekend && !otherMonth) btn.classList.add('weekend');
+      if (key === todayStr) btn.classList.add('today');
+      if (key === selectedDateKey) btn.classList.add('selected');
+
+      btn.innerHTML = `<span>${cellDate.getDate()}</span>`;
+      if (localEvents.length > 0 || googleEvents.length > 0) {
+        const dots = document.createElement('div');
+        dots.className = 'cal-dots';
+        const mergedDots = [
+          ...googleEvents.slice(0, 2).map(() => 'google'),
+          ...localEvents.slice(0, 2).map(() => 'local'),
+        ].slice(0, 3);
+        mergedDots.forEach((kind) => {
+          const dot = document.createElement('span');
+          dot.className = kind === 'google' ? 'cal-dot google' : 'cal-dot';
+          dots.appendChild(dot);
+        });
+        btn.appendChild(dots);
+      }
+
+      btn.addEventListener('click', () => {
+        selectedDateKey = key;
+        if (otherMonth) {
+          calViewYear = cellDate.getFullYear();
+          calViewMonth = cellDate.getMonth();
+        }
+        renderCalendar();
+      });
+
+      container.appendChild(btn);
+    }
+
+    renderAgenda();
+  }
+
+  function renderAgenda() {
+    const todayStr = dateKey(new Date());
+    const [y, m, d] = selectedDateKey.split('-').map(Number);
+    const label = selectedDateKey === todayStr
+      ? 'Jadwal Hari Ini'
+      : `Jadwal ${d} ${MONTHS_ID[m - 1]}`;
+    document.getElementById('agenda-date-label').textContent = label;
+
+    const localList = (state.events[selectedDateKey] || []).map((ev) => ({ ...ev, source: 'local' }));
+    const googleList = (gcalEventsByDate[selectedDateKey] || []).map((ev) => ({ ...ev, source: 'google' }));
+    const list = [...googleList, ...localList].sort((a, b) => {
+      const ta = a.allDay ? '00:00' : (a.time || '99:99');
+      const tb = b.allDay ? '00:00' : (b.time || '99:99');
+      return ta.localeCompare(tb);
+    });
+    document.getElementById('agenda-count').textContent = `${list.length} acara`;
+
+    const container = document.getElementById('agenda-list');
+    container.innerHTML = '';
+
+    if (list.length === 0) {
+      const nextUp = (gcalStatus.upcoming || [])[0];
+      if (nextUp && selectedDateKey === todayStr) {
+        const [, nm, nd] = nextUp.date.split('-').map(Number);
+        container.innerHTML = `
+          <div class="agenda-empty">Tidak ada agenda hari ini — berikutnya:</div>
+          <div class="agenda-item google-event">
+            <span class="gcal-badge">NEXT</span>
+            <span class="agenda-time">${nd} ${MONTHS_ID[nm - 1].slice(0, 3)} ${escapeHtml(nextUp.time)}</span>
+            <span class="agenda-title" title="${escapeHtml(nextUp.title)}">${escapeHtml(nextUp.title)}</span>
+          </div>
+        `;
+      } else {
+        container.innerHTML = `<div class="agenda-empty">Belum ada agenda — santai atau tambah jadwal baru ✨</div>`;
+      }
+      return;
+    }
+
+    list.forEach((ev) => {
+      const row = document.createElement('div');
+      const isGoogle = ev.source === 'google';
+      row.className = isGoogle ? 'agenda-item google-event' : 'agenda-item';
+      const timeLabel = ev.endTime && !ev.allDay ? `${ev.time}–${ev.endTime}` : (ev.time || '--:--');
+      if (isGoogle) {
+        row.innerHTML = `
+          <span class="gcal-badge" title="Google Calendar">G</span>
+          <span class="agenda-time">${escapeHtml(timeLabel)}</span>
+          <span class="agenda-title" title="${escapeHtml(ev.title)}">${escapeHtml(ev.title)}</span>
+          ${ev.meetLink ? `<button class="join-meet-btn" title="Buka link meeting">Join</button>` : ''}
+        `;
+        const joinBtn = row.querySelector('.join-meet-btn');
+        if (joinBtn) {
+          joinBtn.addEventListener('click', () => {
+            fetch('/api/open-url', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ url: ev.meetLink }),
+            }).catch(() => {});
+          });
+        }
+      } else {
+        row.innerHTML = `
+          <span class="agenda-time">${escapeHtml(timeLabel)}</span>
+          <span class="agenda-title">${escapeHtml(ev.title)}</span>
+          <button class="agenda-del" title="Hapus jadwal">✕</button>
+        `;
+        row.querySelector('.agenda-del').addEventListener('click', () => {
+          state.events[selectedDateKey] = (state.events[selectedDateKey] || []).filter((x) => x.id !== ev.id);
+          if (state.events[selectedDateKey].length === 0) delete state.events[selectedDateKey];
+          scheduleSave();
+          renderCalendar();
+        });
+      }
+      container.appendChild(row);
+    });
+  }
+
+  async function loadGoogleCalendar(force = false) {
+    const pill = document.getElementById('gcal-status-btn');
+    const pillText = document.getElementById('gcal-status-text');
+    const badge = document.getElementById('setting-gcal-badge');
+    if (force && pillText) pillText.textContent = 'Syncing...';
+
+    try {
+      const res = await fetch(`/api/gcal${force ? '?force=1' : ''}`);
+      const data = await res.json();
+      gcalEventsByDate = data.eventsByDate || {};
+      gcalStatus = data;
+
+      if (data.configured && data.ok) {
+        pill.classList.add('connected');
+        pillText.textContent = `Google · ${data.count}`;
+        const acc = data.account ? `${data.account} · ` : '';
+        if (badge) badge.textContent = `✓ ${acc}${data.count} acara (${data.syncedAt})`;
+      } else if (data.error) {
+        pill.classList.remove('connected');
+        pillText.textContent = 'Sync Error';
+        if (badge) badge.textContent = data.error;
+      } else {
+        pill.classList.remove('connected');
+        pillText.textContent = '+ Google';
+        if (badge) badge.textContent = 'Belum disambung';
+      }
+      renderCalendar();
+      checkMeetingReminders();
+    } catch {
+      if (pillText) pillText.textContent = '+ Google';
+    }
+  }
+
+  // -------------------- 1-Minute Pre-Meeting Reminder Banner & Chime --------------------
+  const alertedMeetings = new Set();
+  let activeAlertEvent = null;
+  let activeAlertStartMs = 0;
+
+  function playMeetingChime() {
+    try {
+      const ctx = new (window.AudioContext || window.webkitAudioContext)();
+      const pattern = [
+        { freq: 587.33, t: 0.0 },
+        { freq: 880.0, t: 0.14 },
+        { freq: 1174.66, t: 0.28 },
+        { freq: 880.0, t: 0.62 },
+        { freq: 1174.66, t: 0.76 },
+      ];
+      pattern.forEach(({ freq, t }) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'triangle';
+        osc.frequency.value = freq;
+        const start = ctx.currentTime + t;
+        gain.gain.setValueAtTime(0.001, start);
+        gain.gain.exponentialRampToValueAtTime(0.16, start + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.55);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(start);
+        osc.stop(start + 0.6);
+      });
+    } catch {}
+  }
+
+  function showMeetingAlert(ev, startMs = 0) {
+    activeAlertEvent = ev;
+    activeAlertStartMs = startMs;
+    const banner = document.getElementById('meeting-alert-banner');
+    const kicker = document.getElementById('meeting-alert-kicker');
+    const titleEl = document.getElementById('meeting-alert-title');
+    const joinBtn = document.getElementById('meeting-alert-join');
+    if (!banner) return;
+
+    titleEl.textContent = `${ev.time ? ev.time + ' · ' : ''}${ev.title || 'Meeting / Agenda'}`;
+    if (startMs > 0) {
+      const secLeft = Math.max(0, Math.round((startMs - Date.now()) / 1000));
+      kicker.textContent = secLeft > 0 ? `MEETING DIMULAI DALAM ${secLeft} DETIK` : 'MEETING SEDANG DIMULAI SEKARANG!';
+    } else {
+      kicker.textContent = 'MEETING 1 MENIT LAGI';
+    }
+
+    if (ev.meetLink) {
+      joinBtn.classList.remove('hidden');
+      joinBtn.onclick = () => {
+        fetch('/api/open-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: ev.meetLink }),
+        }).catch(() => {});
+        dismissMeetingAlert();
+      };
+    } else {
+      joinBtn.classList.add('hidden');
+      joinBtn.onclick = null;
+    }
+
+    banner.classList.remove('hidden');
+    playMeetingChime();
+  }
+
+  function dismissMeetingAlert() {
+    activeAlertEvent = null;
+    activeAlertStartMs = 0;
+    const banner = document.getElementById('meeting-alert-banner');
+    if (banner) banner.classList.add('hidden');
+  }
+
+  function checkMeetingReminders() {
+    // Update live countdown if banner is already visible
+    if (activeAlertEvent && activeAlertStartMs > 0) {
+      const diffSec = Math.round((activeAlertStartMs - Date.now()) / 1000);
+      const kicker = document.getElementById('meeting-alert-kicker');
+      if (diffSec < -180) {
+        dismissMeetingAlert();
+      } else if (kicker) {
+        kicker.textContent = diffSec > 0 ? `MEETING DIMULAI DALAM ${diffSec} DETIK` : 'MEETING SEDANG DIMULAI SEKARANG!';
+      }
+    }
+
+    if (state.meetingNotify === false) return;
+
+    const now = new Date();
+    const today = dateKey(now);
+    const gcalList = (gcalEventsByDate[today] || []).filter((e) => !e.allDay && !e.isHoliday);
+    const localList = state.events[today] || [];
+    const candidates = [...gcalList, ...localList];
+
+    for (const ev of candidates) {
+      const tStr = String(ev.time || '').trim();
+      if (!/^\d{2}:\d{2}$/.test(tStr)) continue;
+      const [hh, mm] = tStr.split(':').map(Number);
+      const startDate = new Date(now.getFullYear(), now.getMonth(), now.getDate(), hh, mm, 0, 0);
+      const diffSec = (startDate.getTime() - now.getTime()) / 1000;
+
+      // Fire alert right at 1 minute before meeting starts (0..65 seconds window)
+      if (diffSec >= 0 && diffSec <= 65) {
+        const key = `${today}|${tStr}|${ev.title || ''}`;
+        if (!alertedMeetings.has(key)) {
+          alertedMeetings.add(key);
+          showMeetingAlert(ev, startDate.getTime());
+        }
+      }
+    }
+  }
+
+  // -------------------- Weekly Checklist (Multi-Week Archive & Planner) --------------------
+  const WEEK_DAY_SHORT = ['Min', 'Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Sab'];
+  let selectedWeekDay = 'all';
+  let weekOffset = 0; // 0 = minggu ini, -1 = minggu lalu, +1 = minggu depan
+
+  function getMondayForOffset(offset = 0) {
+    const now = new Date();
+    const dow = now.getDay(); // 0=Sun..6=Sat
+    const mondayOffset = (dow + 6) % 7;
+    return new Date(now.getFullYear(), now.getMonth(), now.getDate() - mondayOffset + offset * 7);
+  }
+
+  function getWeekKey(offset = 0) {
+    return dateKey(getMondayForOffset(offset));
+  }
+
+  function ensureWeeklyTodosMigrated() {
+    if (!state.weeklyTodos || typeof state.weeklyTodos !== 'object') {
+      state.weeklyTodos = {};
+    }
+    const curKey = getWeekKey(0);
+    // Migrate legacy flat state.todos into current week once without losing any tasks
+    if (Array.isArray(state.todos) && state.todos.length > 0 && !state.weeklyTodos[curKey]) {
+      state.weeklyTodos[curKey] = state.todos.map((t) => ({ ...t }));
+      state.todos = [];
+      scheduleSave();
+    }
+  }
+
+  function getActiveWeekTodos() {
+    ensureWeeklyTodosMigrated();
+    const key = getWeekKey(weekOffset);
+    if (!Array.isArray(state.weeklyTodos[key])) {
+      state.weeklyTodos[key] = [];
+    }
+    return state.weeklyTodos[key];
+  }
+
+  function updateWeekRangeHeader() {
+    const now = new Date();
+    const mon = getMondayForOffset(weekOffset);
+    const fri = new Date(mon.getFullYear(), mon.getMonth(), mon.getDate() + 4);
+    const fmt = (d) => `${d.getDate()} ${MONTHS_ID[d.getMonth()].slice(0, 3)}`;
+    const lbl = document.getElementById('week-range-label');
+    if (lbl) lbl.textContent = `${fmt(mon)} – ${fmt(fri)}`;
+
+    const curBtn = document.getElementById('week-current');
+    if (curBtn) {
+      if (weekOffset === 0) curBtn.textContent = 'Minggu Ini';
+      else if (weekOffset === -1) curBtn.textContent = 'Minggu Lalu';
+      else if (weekOffset === 1) curBtn.textContent = 'Minggu Depan';
+      else if (weekOffset < -1) curBtn.textContent = `${Math.abs(weekOffset)} Mgg Lalu`;
+      else curBtn.textContent = `+${weekOffset} Minggu`;
+    }
+
+    const todayShort = WEEK_DAY_SHORT[now.getDay()];
+    document.querySelectorAll('.week-tab').forEach((tab) => {
+      tab.classList.toggle('today-pill', weekOffset === 0 && tab.dataset.day === todayShort);
+      tab.classList.toggle('active', tab.dataset.day === selectedWeekDay);
+    });
+
+    const input = document.getElementById('todo-input');
+    if (input) {
+      const scope = weekOffset === 0 ? 'minggu ini' : weekOffset < 0 ? 'minggu lalu' : 'minggu ini';
+      input.placeholder =
+        selectedWeekDay === 'all'
+          ? `+ Tambah target ${scope}...`
+          : `+ Tambah target ${selectedWeekDay} (${fmt(mon)})...`;
+    }
+  }
+
+  function renderTodos() {
+    updateWeekRangeHeader();
+    const list = document.getElementById('todo-list');
+    const weekKey = getWeekKey(weekOffset);
+    const allTodos = getActiveWeekTodos();
+    const totalDone = allTodos.filter((t) => t.done).length;
+    const unfinished = allTodos.filter((t) => !t.done).length;
+    document.getElementById('todo-progress').textContent = `${totalDone}/${allTodos.length}`;
+
+    const pct = allTodos.length > 0 ? Math.round((totalDone / allTodos.length) * 100) : 0;
+    const bar = document.getElementById('week-todo-bar');
+    if (bar) bar.style.width = `${pct}%`;
+
+    // Show bulk move button whenever the viewed week has unfinished tasks
+    const carryBtn = document.getElementById('carry-over-btn');
+    if (carryBtn) {
+      carryBtn.classList.toggle('hidden', unfinished === 0);
+      if (weekOffset < 0) {
+        carryBtn.textContent = '↪ Ke Minggu Ini';
+        carryBtn.title = 'Pindahkan semua tugas belum selesai ke Minggu Ini';
+      } else {
+        carryBtn.textContent = '↪ Minggu Depan';
+        carryBtn.title = 'Pindahkan semua tugas belum selesai ke minggu berikutnya';
+      }
+    }
+
+    const visible =
+      selectedWeekDay === 'all'
+        ? allTodos
+        : allTodos.filter((t) => (t.day || 'Week') === selectedWeekDay);
+
+    list.innerHTML = '';
+    if (visible.length === 0) {
+      let msg = 'Weekly checklist kosong — tambahkan target minggu ini!';
+      if (weekOffset < 0) {
+        msg = selectedWeekDay === 'all'
+          ? 'Tidak ada catatan checklist tersimpan di minggu ini.'
+          : `Tidak ada tugas hari ${selectedWeekDay} di minggu ini.`;
+      } else if (selectedWeekDay !== 'all') {
+        msg = `Belum ada target untuk hari ${selectedWeekDay} ✨`;
+      }
+      list.innerHTML = `<div class="agenda-empty">${msg}</div>`;
+      return;
+    }
+
+    const WORK_DAY_CYCLE = ['Sen', 'Sel', 'Rab', 'Kam', 'Jum', 'Week'];
+    let draggedTodoId = null;
+
+    visible.forEach((todo) => {
+      const item = document.createElement('div');
+      item.className = `todo-item ${todo.done ? 'done' : ''}`;
+      item.draggable = true;
+      item.dataset.id = todo.id;
+      const dayTag = todo.day || 'Week';
+      item.innerHTML = `
+        <span class="todo-drag-handle" title="Seret ke atas / bawah untuk ubah urutan">⋮⋮</span>
+        <button class="todo-check" title="Tandai selesai">${todo.done ? '✓' : ''}</button>
+        <button class="todo-day-badge" title="Klik untuk ubah hari (${escapeHtml(dayTag)})">${escapeHtml(dayTag)}</button>
+        <span class="todo-text" title="Klik untuk edit teks tugas">${escapeHtml(todo.text)}</span>
+        ${!todo.done ? `<button class="todo-move-btn" title="Pindahkan tugas ini ke minggu berikutnya">→</button>` : ''}
+        <button class="agenda-del" title="Hapus tugas">✕</button>
+      `;
+      item.querySelector('.todo-check').addEventListener('click', () => {
+        todo.done = !todo.done;
+        scheduleSave();
+        renderTodos();
+      });
+
+      // Drag-and-drop reorder up/down
+      item.addEventListener('dragstart', (e) => {
+        if (item.querySelector('.todo-edit-input')) {
+          e.preventDefault();
+          return;
+        }
+        draggedTodoId = todo.id;
+        item.classList.add('dragging');
+        e.dataTransfer.effectAllowed = 'move';
+        try { e.dataTransfer.setData('text/plain', todo.id); } catch {}
+      });
+      item.addEventListener('dragend', () => {
+        draggedTodoId = null;
+        item.classList.remove('dragging');
+        document.querySelectorAll('.todo-item.drag-over-top, .todo-item.drag-over-bottom').forEach((el) => {
+          el.classList.remove('drag-over-top', 'drag-over-bottom');
+        });
+      });
+      item.addEventListener('dragover', (e) => {
+        e.preventDefault();
+        if (!draggedTodoId || draggedTodoId === todo.id) return;
+        const rect = item.getBoundingClientRect();
+        const isAfter = e.clientY > rect.top + rect.height / 2;
+        item.classList.toggle('drag-over-top', !isAfter);
+        item.classList.toggle('drag-over-bottom', isAfter);
+      });
+      item.addEventListener('dragleave', () => {
+        item.classList.remove('drag-over-top', 'drag-over-bottom');
+      });
+      item.addEventListener('drop', (e) => {
+        e.preventDefault();
+        item.classList.remove('drag-over-top', 'drag-over-bottom');
+        if (!draggedTodoId || draggedTodoId === todo.id) return;
+        const rect = item.getBoundingClientRect();
+        const isAfter = e.clientY > rect.top + rect.height / 2;
+        const fromIdx = allTodos.findIndex((t) => t.id === draggedTodoId);
+        if (fromIdx === -1) return;
+        const [moved] = allTodos.splice(fromIdx, 1);
+        const toIdx = allTodos.findIndex((t) => t.id === todo.id);
+        if (toIdx === -1) {
+          allTodos.push(moved);
+        } else {
+          allTodos.splice(isAfter ? toIdx + 1 : toIdx, 0, moved);
+        }
+        scheduleSave();
+        renderTodos();
+      });
+
+      // Click day badge to cycle Sen -> Sel -> Rab -> Kam -> Jum -> Week
+      item.querySelector('.todo-day-badge').addEventListener('click', () => {
+        const curIdx = WORK_DAY_CYCLE.indexOf(todo.day || 'Week');
+        todo.day = WORK_DAY_CYCLE[(curIdx + 1) % WORK_DAY_CYCLE.length];
+        scheduleSave();
+        renderTodos();
+      });
+
+      // Click task text for inline editing
+      const textEl = item.querySelector('.todo-text');
+      textEl.addEventListener('click', () => {
+        item.draggable = false;
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.className = 'todo-edit-input';
+        input.value = todo.text;
+        input.maxLength = 90;
+        textEl.replaceWith(input);
+        input.focus();
+        input.select();
+
+        let committed = false;
+        const commit = () => {
+          if (committed) return;
+          committed = true;
+          const nextText = input.value.trim();
+          if (nextText && nextText !== todo.text) {
+            todo.text = nextText;
+            scheduleSave();
+          }
+          renderTodos();
+        };
+
+        input.addEventListener('blur', commit);
+        input.addEventListener('keydown', (ev) => {
+          if (ev.key === 'Enter') {
+            ev.preventDefault();
+            input.blur();
+          } else if (ev.key === 'Escape') {
+            committed = true;
+            renderTodos();
+          }
+        });
+      });
+
+      const moveBtn = item.querySelector('.todo-move-btn');
+      if (moveBtn) {
+        moveBtn.addEventListener('click', () => {
+          const nextOffset = weekOffset < 0 ? 0 : weekOffset + 1;
+          const dstKey = getWeekKey(nextOffset);
+          if (!Array.isArray(state.weeklyTodos[dstKey])) state.weeklyTodos[dstKey] = [];
+          state.weeklyTodos[dstKey].push({
+            id: `todo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            text: todo.text,
+            day: 'Sen',
+            done: false,
+          });
+          state.weeklyTodos[weekKey] = allTodos.filter((t) => t.id !== todo.id);
+          scheduleSave();
+          renderTodos();
+        });
+      }
+      item.querySelector('.agenda-del').addEventListener('click', () => {
+        state.weeklyTodos[weekKey] = allTodos.filter((t) => t.id !== todo.id);
+        scheduleSave();
+        renderTodos();
+      });
+      list.appendChild(item);
+    });
+  }
+
+  // -------------------- Live Ambient Canvas Engine --------------------
+  const canvas = document.getElementById('ambient-canvas');
+  const ctx = canvas.getContext('2d');
+  let particles = [];
+  let animTime = 0;
+
+  function resizeCanvas() {
+    canvas.width = window.innerWidth;
+    canvas.height = window.innerHeight;
+    initParticles();
+  }
+
+  function initParticles() {
+    particles = [];
+    const w = canvas.width;
+    const h = canvas.height;
+    const effect = state.effect || 'sunbeams';
+
+    if (effect === 'sunbeams') {
+      // Sunlit floating forest pollen / golden dust motes
+      for (let i = 0; i < 48; i++) {
+        particles.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          r: 1.2 + Math.random() * 2.8,
+          vx: 0.12 + Math.random() * 0.25,
+          vy: -0.08 - Math.random() * 0.22,
+          phase: Math.random() * Math.PI * 2,
+          alpha: 0.18 + Math.random() * 0.4,
+        });
+      }
+    } else if (effect === 'mist') {
+      // Soft rolling mountain cloud/mist puffs
+      for (let i = 0; i < 12; i++) {
+        particles.push({
+          x: Math.random() * (w + 600) - 300,
+          y: h * (0.28 + Math.random() * 0.62),
+          rx: 260 + Math.random() * 340,
+          ry: 70 + Math.random() * 95,
+          vx: 0.18 + Math.random() * 0.34,
+          alpha: 0.055 + Math.random() * 0.075,
+        });
+      }
+    } else if (effect === 'leaves') {
+      const leafColors = [
+        'rgba(154, 214, 140, 0.72)',
+        'rgba(218, 198, 118, 0.7)',
+        'rgba(126, 186, 120, 0.68)',
+        'rgba(235, 168, 108, 0.68)',
+      ];
+      for (let i = 0; i < 30; i++) {
+        particles.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          size: 7 + Math.random() * 8,
+          vx: 0.45 + Math.random() * 0.85,
+          vy: 0.55 + Math.random() * 0.85,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 0.04,
+          sway: Math.random() * Math.PI * 2,
+          color: leafColors[i % leafColors.length],
+        });
+      }
+    } else if (effect === 'fireflies') {
+      for (let i = 0; i < 42; i++) {
+        particles.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          r: 1.8 + Math.random() * 4.5,
+          vx: (Math.random() - 0.5) * 0.45,
+          vy: -0.15 - Math.random() * 0.35,
+          phase: Math.random() * Math.PI * 2,
+          hue: Math.random() > 0.5 ? 36 : 20,
+        });
+      }
+    } else if (effect === 'rain') {
+      for (let i = 0; i < 95; i++) {
+        particles.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          len: 14 + Math.random() * 22,
+          speed: 7 + Math.random() * 7,
+          alpha: 0.14 + Math.random() * 0.24,
+        });
+      }
+    } else if (effect === 'petals') {
+      for (let i = 0; i < 34; i++) {
+        particles.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          size: 5 + Math.random() * 7,
+          vx: 0.4 + Math.random() * 0.8,
+          vy: 0.6 + Math.random() * 0.9,
+          rot: Math.random() * Math.PI * 2,
+          vrot: (Math.random() - 0.5) * 0.03,
+          color: Math.random() > 0.5 ? 'rgba(255, 206, 224, 0.58)' : 'rgba(255, 236, 210, 0.52)',
+        });
+      }
+    }
+  }
+
+  function renderAmbientLoop() {
+    animTime += 0.012;
+    const w = canvas.width;
+    const h = canvas.height;
+    ctx.clearRect(0, 0, w, h);
+
+    const effect = state.effect || 'sunbeams';
+
+    if (effect === 'sunbeams') {
+      // Soft diagonal animated forest god-rays from upper-left
+      ctx.save();
+      for (let i = 0; i < 4; i++) {
+        const sway = Math.sin(animTime * 0.45 + i * 1.4) * 55;
+        const x0 = w * (0.14 + i * 0.2) + sway;
+        const rayW = 140 + i * 35;
+        const grad = ctx.createLinearGradient(x0, 0, x0 + 260, h * 0.85);
+        const alpha = 0.055 + 0.03 * Math.sin(animTime * 0.8 + i);
+        grad.addColorStop(0, `rgba(255, 244, 210, ${alpha.toFixed(3)})`);
+        grad.addColorStop(0.65, `rgba(255, 236, 188, ${(alpha * 0.45).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(255, 236, 188, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.moveTo(x0, 0);
+        ctx.lineTo(x0 + rayW, 0);
+        ctx.lineTo(x0 + rayW + 340, h);
+        ctx.lineTo(x0 + 220, h);
+        ctx.closePath();
+        ctx.fill();
+      }
+      ctx.restore();
+      // Drifting sunlit golden pollen motes
+      for (const p of particles) {
+        p.x += p.vx + Math.sin(animTime + p.phase) * 0.22;
+        p.y += p.vy + Math.cos(animTime * 0.8 + p.phase) * 0.1;
+        if (p.y < -15) { p.y = h + 15; p.x = Math.random() * w; }
+        if (p.x > w + 15) { p.x = -15; p.y = Math.random() * h; }
+        const a = p.alpha * (0.55 + 0.45 * Math.sin(animTime * 1.8 + p.phase));
+        const g = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 2.8);
+        g.addColorStop(0, `rgba(255, 248, 214, ${a.toFixed(3)})`);
+        g.addColorStop(1, 'rgba(255, 240, 180, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * 2.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (effect === 'mist') {
+      for (const p of particles) {
+        p.x += p.vx;
+        if (p.x - p.rx > w + 80) p.x = -p.rx - 80;
+        ctx.save();
+        ctx.translate(p.x, p.y + Math.sin(animTime * 0.35 + p.rx) * 14);
+        ctx.scale(1, p.ry / p.rx);
+        const g = ctx.createRadialGradient(0, 0, 0, 0, 0, p.rx);
+        g.addColorStop(0, `rgba(236, 246, 255, ${p.alpha})`);
+        g.addColorStop(0.55, `rgba(224, 240, 250, ${(p.alpha * 0.45).toFixed(3)})`);
+        g.addColorStop(1, 'rgba(224, 240, 250, 0)');
+        ctx.fillStyle = g;
+        ctx.beginPath();
+        ctx.arc(0, 0, p.rx, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (effect === 'leaves') {
+      for (const p of particles) {
+        p.x += p.vx + Math.sin(animTime * 1.5 + p.sway) * 0.7;
+        p.y += p.vy;
+        p.rot += p.vrot;
+        if (p.y > h + 25) { p.y = -25; p.x = Math.random() * w; }
+        if (p.x > w + 25) p.x = -25;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.moveTo(-p.size, 0);
+        ctx.quadraticCurveTo(0, -p.size * 0.72, p.size, 0);
+        ctx.quadraticCurveTo(0, p.size * 0.72, -p.size, 0);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (effect === 'fireflies') {
+      for (const p of particles) {
+        p.x += p.vx + Math.sin(animTime + p.phase) * 0.25;
+        p.y += p.vy;
+        if (p.y < -20) { p.y = h + 20; p.x = Math.random() * w; }
+        if (p.x < -20) p.x = w + 20;
+        if (p.x > w + 20) p.x = -20;
+        const glow = 0.22 + 0.52 * (0.5 + 0.5 * Math.sin(animTime * 2.2 + p.phase));
+        const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 3.8);
+        grad.addColorStop(0, `hsla(${p.hue}, 100%, 82%, ${glow})`);
+        grad.addColorStop(1, `hsla(${p.hue}, 100%, 70%, 0)`);
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * 3.8, 0, Math.PI * 2);
+        ctx.fill();
+      }
+    } else if (effect === 'rain') {
+      ctx.lineWidth = 1.2;
+      for (const p of particles) {
+        ctx.strokeStyle = `rgba(210, 232, 255, ${p.alpha})`;
+        ctx.beginPath();
+        ctx.moveTo(p.x, p.y);
+        ctx.lineTo(p.x - p.len * 0.18, p.y + p.len);
+        ctx.stroke();
+        p.x -= p.speed * 0.18;
+        p.y += p.speed;
+        if (p.y > h) { p.y = -25; p.x = Math.random() * (w + 150); }
+      }
+    } else if (effect === 'petals') {
+      for (const p of particles) {
+        p.x += p.vx + Math.sin(animTime * 1.4 + p.rot) * 0.45;
+        p.y += p.vy;
+        p.rot += p.vrot;
+        if (p.y > h + 20) { p.y = -20; p.x = Math.random() * w; }
+        if (p.x > w + 20) p.x = -20;
+        ctx.save();
+        ctx.translate(p.x, p.y);
+        ctx.rotate(p.rot);
+        ctx.fillStyle = p.color;
+        ctx.beginPath();
+        ctx.ellipse(0, 0, p.size, p.size * 0.55, 0, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
+    } else if (effect === 'aurora') {
+      for (let i = 0; i < 3; i++) {
+        const cx = w * (0.25 + 0.25 * i) + Math.sin(animTime * 0.7 + i * 2) * 180;
+        const cy = h * (0.3 + 0.18 * i) + Math.cos(animTime * 0.6 + i) * 90;
+        const rad = Math.max(w, h) * 0.34;
+        const g = ctx.createRadialGradient(cx, cy, 0, cx, cy, rad);
+        const colors = ['rgba(167,139,250,0.16)', 'rgba(56,189,248,0.14)', 'rgba(255,159,128,0.15)'];
+        g.addColorStop(0, colors[i]);
+        g.addColorStop(1, 'rgba(0,0,0,0)');
+        ctx.fillStyle = g;
+        ctx.fillRect(0, 0, w, h);
+      }
+    }
+
+    requestAnimationFrame(renderAmbientLoop);
+  }
+
+  function updateEffectButton() {
+    const info = EFFECTS.find((e) => e.id === state.effect) || EFFECTS[0];
+    document.getElementById('effect-label').textContent = info.label;
+  }
+
+  // -------------------- Bind Events --------------------
+  function bindUI() {
+    // Theme dots
+    document.querySelectorAll('.theme-dot').forEach((dot) => {
+      dot.addEventListener('click', () => {
+        applyTheme(dot.dataset.theme);
+        scheduleSave();
+      });
+    });
+
+    // Mood cycle
+    document.getElementById('mood-btn').addEventListener('click', () => {
+      const idx = MOODS.indexOf(state.mood);
+      state.mood = MOODS[(idx + 1) % MOODS.length];
+      renderMood();
+      scheduleSave();
+    });
+
+    // Effect cycle
+    document.getElementById('effect-btn').addEventListener('click', () => {
+      const idx = EFFECTS.findIndex((e) => e.id === state.effect);
+      state.effect = EFFECTS[(idx + 1) % EFFECTS.length].id;
+      updateEffectButton();
+      initParticles();
+      scheduleSave();
+    });
+
+    // Next wallpaper & mode cycle
+    document.getElementById('next-wp-btn').addEventListener('click', nextWallpaper);
+    const modeBtn = document.getElementById('wp-mode-btn');
+    if (modeBtn) modeBtn.addEventListener('click', cycleWallpaperMode);
+
+    // Pomodoro controls
+    document.querySelectorAll('.pomo-mode').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        document.querySelectorAll('.pomo-mode').forEach((b) => b.classList.remove('active'));
+        btn.classList.add('active');
+        resetPomo(Number(btn.dataset.min));
+      });
+    });
+    document.getElementById('pomo-toggle').addEventListener('click', startStopPomo);
+    document.getElementById('pomo-reset').addEventListener('click', () => resetPomo());
+
+    // Live Indonesia News tabs & refresh
+    document.querySelectorAll('.news-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        loadNews(tab.dataset.cat, false);
+      });
+    });
+    document.getElementById('refresh-news-btn').addEventListener('click', () => {
+      loadNews(currentNewsCat, true);
+    });
+
+    // Zen / Peek Wallpaper mode
+    document.getElementById('zen-btn').addEventListener('click', () => {
+      document.body.classList.toggle('zen-mode');
+    });
+
+    // Calendar nav
+    document.getElementById('cal-prev').addEventListener('click', () => {
+      calViewMonth -= 1;
+      if (calViewMonth < 0) { calViewMonth = 11; calViewYear -= 1; }
+      renderCalendar();
+    });
+    document.getElementById('cal-next').addEventListener('click', () => {
+      calViewMonth += 1;
+      if (calViewMonth > 11) { calViewMonth = 0; calViewYear += 1; }
+      renderCalendar();
+    });
+    document.getElementById('cal-today').addEventListener('click', () => {
+      const now = new Date();
+      calViewYear = now.getFullYear();
+      calViewMonth = now.getMonth();
+      selectedDateKey = dateKey(now);
+      renderCalendar();
+    });
+
+    // Normalize 24-hour HH:MM input cleanly (zero AM/PM)
+    function normalize24hTime(raw) {
+      const digits = String(raw || '').replace(/\D/g, '');
+      if (digits.length === 0) return '09:00';
+      let hh = 9, mm = 0;
+      if (digits.length <= 2) {
+        hh = parseInt(digits, 10);
+      } else if (digits.length === 3) {
+        hh = parseInt(digits.slice(0, 1), 10);
+        mm = parseInt(digits.slice(1, 3), 10);
+      } else {
+        hh = parseInt(digits.slice(0, 2), 10);
+        mm = parseInt(digits.slice(2, 4), 10);
+      }
+      hh = Math.max(0, Math.min(23, isNaN(hh) ? 9 : hh));
+      mm = Math.max(0, Math.min(59, isNaN(mm) ? 0 : mm));
+      return `${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}`;
+    }
+
+    const agendaTimeInput = document.getElementById('agenda-time');
+    const tpPopover = document.getElementById('time-picker-popover');
+    const tpHours = document.getElementById('tp-hours');
+    const tpMins = document.getElementById('tp-mins');
+
+    function syncTimePickerActive() {
+      if (!agendaTimeInput || !tpHours || !tpMins) return;
+      const clean = normalize24hTime(agendaTimeInput.value);
+      const [curH, curM] = clean.split(':');
+      tpHours.querySelectorAll('.tp-opt').forEach((b) => {
+        b.classList.toggle('active', b.dataset.val === curH);
+      });
+      tpMins.querySelectorAll('.tp-opt').forEach((b) => {
+        b.classList.toggle('active', b.dataset.val === curM);
+      });
+    }
+
+    if (agendaTimeInput && tpPopover && tpHours && tpMins) {
+      for (let h = 0; h < 24; h++) {
+        const val = String(h).padStart(2, '0');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tp-opt';
+        btn.dataset.val = val;
+        btn.textContent = val;
+        btn.addEventListener('click', () => {
+          const [, m] = normalize24hTime(agendaTimeInput.value).split(':');
+          agendaTimeInput.value = `${val}:${m}`;
+          syncTimePickerActive();
+        });
+        tpHours.appendChild(btn);
+      }
+      for (let m = 0; m < 60; m += 5) {
+        const val = String(m).padStart(2, '0');
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'tp-opt';
+        btn.dataset.val = val;
+        btn.textContent = val;
+        btn.addEventListener('click', () => {
+          const [h] = normalize24hTime(agendaTimeInput.value).split(':');
+          agendaTimeInput.value = `${h}:${val}`;
+          syncTimePickerActive();
+          tpPopover.classList.add('hidden');
+        });
+        tpMins.appendChild(btn);
+      }
+
+      agendaTimeInput.addEventListener('click', (e) => {
+        e.stopPropagation();
+        tpPopover.classList.remove('hidden');
+        syncTimePickerActive();
+        const activeH = tpHours.querySelector('.tp-opt.active');
+        if (activeH) activeH.scrollIntoView({ block: 'center' });
+      });
+
+      agendaTimeInput.addEventListener('blur', () => {
+        agendaTimeInput.value = normalize24hTime(agendaTimeInput.value);
+      });
+
+      document.addEventListener('click', (e) => {
+        if (!tpPopover.contains(e.target) && e.target !== agendaTimeInput) {
+          tpPopover.classList.add('hidden');
+        }
+      });
+    }
+
+    // Add agenda event
+    document.getElementById('agenda-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('agenda-input');
+      const timeInput = document.getElementById('agenda-time');
+      const title = input.value.trim();
+      if (!title) return;
+      const cleanTime = normalize24hTime(timeInput.value);
+      timeInput.value = cleanTime;
+      if (!state.events[selectedDateKey]) state.events[selectedDateKey] = [];
+      state.events[selectedDateKey].push({
+        id: `ev-${Date.now()}`,
+        time: cleanTime,
+        title,
+      });
+      input.value = '';
+      scheduleSave();
+      renderCalendar();
+    });
+
+    // Weekly checklist week navigation, card swap, day tabs, carry-over & add todo
+    document.getElementById('swap-right-col-btn').addEventListener('click', () => {
+      state.rightColSwapped = !state.rightColSwapped;
+      applyGlassVisuals();
+      scheduleSave();
+    });
+    document.getElementById('week-prev').addEventListener('click', () => {
+      weekOffset -= 1;
+      renderTodos();
+    });
+    document.getElementById('week-next').addEventListener('click', () => {
+      weekOffset += 1;
+      renderTodos();
+    });
+    document.getElementById('week-current').addEventListener('click', () => {
+      weekOffset = 0;
+      renderTodos();
+    });
+    document.getElementById('carry-over-btn').addEventListener('click', () => {
+      const srcKey = getWeekKey(weekOffset);
+      const targetOffset = weekOffset < 0 ? 0 : weekOffset + 1;
+      const dstKey = getWeekKey(targetOffset);
+      const src = state.weeklyTodos[srcKey] || [];
+      if (!Array.isArray(state.weeklyTodos[dstKey])) state.weeklyTodos[dstKey] = [];
+      const existingTexts = new Set(state.weeklyTodos[dstKey].map((t) => t.text));
+      const toMove = src.filter((t) => !t.done);
+      toMove.forEach((t) => {
+        if (!existingTexts.has(t.text)) {
+          state.weeklyTodos[dstKey].push({
+            id: `todo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+            text: t.text,
+            day: 'Sen',
+            done: false,
+          });
+        }
+      });
+      // Keep only completed tasks in the source week so nothing is duplicated
+      state.weeklyTodos[srcKey] = src.filter((t) => t.done);
+      weekOffset = targetOffset;
+      selectedWeekDay = 'all';
+      scheduleSave();
+      renderTodos();
+    });
+    document.querySelectorAll('.week-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        selectedWeekDay = tab.dataset.day;
+        renderTodos();
+      });
+    });
+    document.getElementById('todo-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      const input = document.getElementById('todo-input');
+      const text = input.value.trim();
+      if (!text) return;
+      const day = selectedWeekDay === 'all' ? 'Week' : selectedWeekDay;
+      const list = getActiveWeekTodos();
+      list.push({ id: `todo-${Date.now()}`, text, day, done: false });
+      input.value = '';
+      scheduleSave();
+      renderTodos();
+    });
+    document.getElementById('clear-done-btn').addEventListener('click', () => {
+      const key = getWeekKey(weekOffset);
+      state.weeklyTodos[key] = getActiveWeekTodos().filter((t) => !t.done);
+      scheduleSave();
+      renderTodos();
+    });
+
+    // Settings popover
+    const popover = document.getElementById('settings-popover');
+    const togglePopover = () => popover.classList.toggle('hidden');
+    document.getElementById('settings-btn').addEventListener('click', togglePopover);
+    document.getElementById('greeting-pill').addEventListener('click', () => {
+      popover.classList.remove('hidden');
+      document.getElementById('setting-name').focus();
+    });
+    document.getElementById('close-settings-btn').addEventListener('click', () => popover.classList.add('hidden'));
+
+    document.getElementById('setting-name').addEventListener('input', (e) => {
+      state.userName = e.target.value || 'Bestie';
+      updateClock();
+      scheduleSave();
+    });
+
+    document.getElementById('setting-card-opacity').addEventListener('input', (e) => {
+      state.cardOpacity = Number(e.target.value);
+      document.getElementById('setting-card-opacity-val').textContent = `${state.cardOpacity}%`;
+      applyGlassVisuals();
+      scheduleSave();
+    });
+
+    document.getElementById('setting-card-blur').addEventListener('input', (e) => {
+      state.cardBlur = Number(e.target.value);
+      document.getElementById('setting-card-blur-val').textContent = `${state.cardBlur}px`;
+      applyGlassVisuals();
+      scheduleSave();
+    });
+
+    document.getElementById('setting-dim').addEventListener('input', (e) => {
+      state.dimLevel = Number(e.target.value);
+      document.getElementById('setting-dim-val').textContent = `${state.dimLevel}%`;
+      applyWallpaperVisuals();
+      scheduleSave();
+    });
+
+    document.getElementById('setting-blur').addEventListener('input', (e) => {
+      state.blurLevel = Number(e.target.value);
+      document.getElementById('setting-blur-val').textContent = `${state.blurLevel}px`;
+      applyWallpaperVisuals();
+      scheduleSave();
+    });
+
+    document.getElementById('setting-kenburns').addEventListener('change', (e) => {
+      state.kenBurns = e.target.checked;
+      applyWallpaperVisuals();
+      scheduleSave();
+    });
+
+    document.getElementById('setting-meeting-notify').addEventListener('change', (e) => {
+      state.meetingNotify = e.target.checked;
+      scheduleSave();
+    });
+
+    document.getElementById('meeting-alert-dismiss').addEventListener('click', dismissMeetingAlert);
+
+    document.getElementById('test-notify-btn').addEventListener('click', () => {
+      const sample = (gcalStatus.upcoming && gcalStatus.upcoming[0]) || {
+        time: '09:00',
+        title: 'Tes Pengingat Meeting Google Calendar',
+        meetLink: '',
+      };
+      showMeetingAlert(sample, Date.now() + 60000);
+      fetch('/api/notify/test', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: '🔔 Meeting 1 Menit Lagi!',
+          eventTitle: sample.title || 'Tes Pengingat Meeting Google Calendar',
+          time: sample.time || '09:00',
+          meetLink: sample.meetLink || '',
+          message: `${sample.time || '09:00'} — ${sample.title}`,
+        }),
+      }).catch(() => {});
+    });
+
+    // Upload custom wallpaper
+    document.getElementById('upload-wp-input').addEventListener('change', (e) => {
+      const file = e.target.files[0];
+      if (!file) return;
+      const reader = new FileReader();
+      reader.onload = async () => {
+        try {
+          const res = await fetch('/api/wallpaper/upload', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ name: file.name, data: reader.result }),
+          });
+          const json = await res.json();
+          if (json.ok && json.wallpaper) {
+            crossfadeWallpaper(json.wallpaper.url, json.wallpaper.title, json.wallpaper.mediaType || 'image');
+          }
+        } catch {}
+      };
+      reader.readAsDataURL(file);
+      e.target.value = '';
+    });
+
+    document.getElementById('open-wp-folder-btn').addEventListener('click', () => {
+      fetch('/api/open-wallpapers-folder', { method: 'POST' }).catch(() => {});
+    });
+
+    // Google Calendar Sync controls
+    document.getElementById('gcal-status-btn').addEventListener('click', () => {
+      if (gcalStatus.configured) {
+        loadGoogleCalendar(true);
+      } else {
+        document.getElementById('settings-popover').classList.remove('hidden');
+        document.getElementById('setting-gcal-urls').focus();
+      }
+    });
+
+    document.getElementById('sync-gcal-btn').addEventListener('click', async () => {
+      const raw = document.getElementById('setting-gcal-urls').value || '';
+      const urls = raw
+        .split(/\r?\n/)
+        .map((s) => s.trim())
+        .filter((s) => s.length > 0);
+      state.gcalUrls = urls;
+      try {
+        await fetch('/api/state', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(state),
+        });
+      } catch {}
+      await loadGoogleCalendar(true);
+    });
+
+    window.addEventListener('resize', resizeCanvas);
+  }
+
+  function applyGlassVisuals() {
+    const root = document.documentElement;
+    const cardAlpha = Math.max(0, Math.min(100, Number(state.cardOpacity ?? 34))) / 100;
+    const pillAlpha = Math.min(0.85, cardAlpha + 0.1);
+    const cardBlur = Math.max(0, Math.min(30, Number(state.cardBlur ?? 18)));
+
+    root.style.setProperty('--card-alpha', cardAlpha.toFixed(2));
+    root.style.setProperty('--pill-alpha', pillAlpha.toFixed(2));
+    root.style.setProperty('--card-blur', `${cardBlur}px`);
+
+    const colRight = document.getElementById('col-right');
+    if (colRight) colRight.classList.toggle('swapped', !!state.rightColSwapped);
+  }
+
+  // -------------------- Indonesian Live FM Radio Player --------------------
+  const radioAudio = document.getElementById('radio-audio');
+  let radioPlaying = false;
+  let radioMuted = false;
+
+  function getCurrentRadioStation() {
+    const id = state.radioStationId || 'delta';
+    return RADIO_STATIONS.find((s) => s.id === id) || RADIO_STATIONS[0];
+  }
+
+  function renderRadioUI(statusText = null) {
+    const st = getCurrentRadioStation();
+    const dock = document.getElementById('radio-dock');
+    const nameEl = document.getElementById('radio-station-name');
+    const freqEl = document.getElementById('radio-station-freq');
+    const statusEl = document.getElementById('radio-status');
+    const playBtn = document.getElementById('radio-play-btn');
+    const muteBtn = document.getElementById('radio-mute-btn');
+    if (!dock) return;
+
+    nameEl.textContent = st.name;
+    freqEl.textContent = st.freq;
+    statusEl.textContent = statusText || (radioPlaying ? '● Live On Air' : st.tag);
+    playBtn.textContent = radioPlaying ? '⏸' : '▶';
+    dock.classList.toggle('playing', radioPlaying);
+    muteBtn.textContent = radioMuted || radioAudio.volume === 0 ? '🔇' : '🔊';
+
+    document.querySelectorAll('.radio-station-item').forEach((el) => {
+      el.classList.toggle('active', el.dataset.id === st.id);
+    });
+  }
+
+  function renderRadioStationList() {
+    const list = document.getElementById('radio-station-list');
+    if (!list) return;
+    const curId = getCurrentRadioStation().id;
+    list.innerHTML = '';
+    RADIO_STATIONS.forEach((st) => {
+      const btn = document.createElement('button');
+      btn.className = `radio-station-item ${st.id === curId ? 'active' : ''}`;
+      btn.dataset.id = st.id;
+      btn.innerHTML = `
+        <div class="radio-st-left">
+          <span class="radio-st-title">${escapeHtml(st.name)}</span>
+          <span class="radio-st-tag">${escapeHtml(st.tag)}</span>
+        </div>
+        <span class="radio-freq">${escapeHtml(st.freq)}</span>
+      `;
+      btn.addEventListener('click', () => {
+        selectRadioStation(st.id, true);
+        document.getElementById('radio-station-popover').classList.add('hidden');
+      });
+      list.appendChild(btn);
+    });
+  }
+
+  function selectRadioStation(id, autoPlay = radioPlaying) {
+    state.radioStationId = id;
+    scheduleSave();
+    if (autoPlay) {
+      playRadio();
+    } else {
+      renderRadioUI();
+    }
+  }
+
+  function playRadio() {
+    const st = getCurrentRadioStation();
+    radioPlaying = true;
+    renderRadioUI('Menghubungkan...');
+    radioAudio.pause();
+    radioAudio.src = st.url;
+    radioAudio.volume = radioMuted ? 0 : Math.max(0, Math.min(1, Number(state.radioVolume ?? 70) / 100));
+    radioAudio.play().then(() => {
+      renderRadioUI('● Live On Air');
+    }).catch(() => {
+      radioPlaying = false;
+      renderRadioUI('Gagal konek — coba stasiun lain');
+    });
+  }
+
+  function stopRadio() {
+    radioPlaying = false;
+    radioAudio.pause();
+    radioAudio.removeAttribute('src');
+    radioAudio.load();
+    renderRadioUI();
+  }
+
+  function toggleRadioPlay() {
+    if (radioPlaying) stopRadio();
+    else playRadio();
+  }
+
+  function stepRadioStation(delta) {
+    const cur = getCurrentRadioStation();
+    const idx = RADIO_STATIONS.findIndex((s) => s.id === cur.id);
+    const next = RADIO_STATIONS[(idx + delta + RADIO_STATIONS.length) % RADIO_STATIONS.length];
+    selectRadioStation(next.id, radioPlaying);
+  }
+
+  function bindRadioUI() {
+    const playBtn = document.getElementById('radio-play-btn');
+    if (!playBtn) return;
+    playBtn.addEventListener('click', toggleRadioPlay);
+    document.getElementById('radio-prev-btn').addEventListener('click', () => stepRadioStation(-1));
+    document.getElementById('radio-next-btn').addEventListener('click', () => stepRadioStation(1));
+
+    const pop = document.getElementById('radio-station-popover');
+    document.getElementById('radio-list-btn').addEventListener('click', () => {
+      pop.classList.toggle('hidden');
+    });
+    document.getElementById('close-radio-pop-btn').addEventListener('click', () => {
+      pop.classList.add('hidden');
+    });
+
+    const volSlider = document.getElementById('radio-volume');
+    volSlider.value = state.radioVolume ?? 70;
+    radioAudio.volume = Math.max(0, Math.min(1, Number(state.radioVolume ?? 70) / 100));
+
+    volSlider.addEventListener('input', (e) => {
+      state.radioVolume = Number(e.target.value);
+      radioMuted = state.radioVolume === 0;
+      radioAudio.volume = state.radioVolume / 100;
+      renderRadioUI(radioPlaying ? '● Live On Air' : null);
+      scheduleSave();
+    });
+
+    document.getElementById('radio-mute-btn').addEventListener('click', () => {
+      radioMuted = !radioMuted;
+      radioAudio.volume = radioMuted ? 0 : Math.max(0.05, Number(state.radioVolume ?? 70) / 100);
+      renderRadioUI(radioPlaying ? '● Live On Air' : null);
+    });
+
+    radioAudio.addEventListener('playing', () => {
+      if (radioPlaying) renderRadioUI('● Live On Air');
+    });
+    radioAudio.addEventListener('waiting', () => {
+      if (radioPlaying) renderRadioUI('Buffering...');
+    });
+    radioAudio.addEventListener('error', () => {
+      if (radioPlaying) {
+        radioPlaying = false;
+        renderRadioUI('Stream terputus — klik ▶ lagi');
+      }
+    });
+
+    renderRadioStationList();
+    renderRadioUI();
+  }
+
+  // -------------------- Local AI Meeting Recorder & Summary --------------------
+  let meetMode = 'online';
+  let selectedMeetId = null;
+  let lastSeenMeetState = 'idle';
+  let meetPollTimer = null;
+
+  function fmtDur(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const m = Math.floor(s / 60);
+    const r = s % 60;
+    return `${String(m).padStart(2, '0')}:${String(r).padStart(2, '0')}`;
+  }
+
+  function addActionToWeeklyChecklist(taskText) {
+    const text = (taskText || '').trim().slice(0, 90);
+    if (!text) return;
+    ensureWeeklyTodosMigrated();
+    const curKey = getWeekKey(0);
+    if (!Array.isArray(state.weeklyTodos[curKey])) state.weeklyTodos[curKey] = [];
+    const dow = new Date().getDay();
+    const dayMap = { 1: 'Sen', 2: 'Sel', 3: 'Rab', 4: 'Kam', 5: 'Jum' };
+    const dayTag = dayMap[dow] || 'Week';
+    const exists = state.weeklyTodos[curKey].some((t) => t.text === text);
+    if (!exists) {
+      state.weeklyTodos[curKey].push({
+        id: `todo-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+        text,
+        day: dayTag,
+        done: false,
+      });
+      weekOffset = 0;
+      scheduleSave();
+      renderTodos();
+    }
+  }
+
+  async function loadMeetingList(selectId = null) {
+    const listEl = document.getElementById('meet-history-list');
+    if (!listEl) return;
+    try {
+      const res = await fetch('/api/meeting/list');
+      const data = await res.json();
+      const items = data.items || [];
+      if (items.length === 0) {
+        listEl.innerHTML = `<div class="agenda-empty">Belum ada rekaman meeting.</div>`;
+        return;
+      }
+      if (selectId) selectedMeetId = selectId;
+      else if (!selectedMeetId) selectedMeetId = items[0].id;
+
+      listEl.innerHTML = '';
+      items.forEach((it) => {
+        const btn = document.createElement('button');
+        btn.className = `meet-hist-item ${it.id === selectedMeetId ? 'active' : ''}`;
+        const icon = it.mode === 'offline' ? '🏢' : '💻';
+        btn.innerHTML = `
+          <span class="meet-hist-title">${icon} ${escapeHtml(it.title)}</span>
+          <span class="meet-hist-meta">${escapeHtml(it.date)} ${escapeHtml(it.time)} · ${fmtDur(it.duration)} · ${it.actionCount} action</span>
+        `;
+        btn.addEventListener('click', () => {
+          selectedMeetId = it.id;
+          loadMeetingList(it.id);
+          loadMeetingDetail(it.id);
+        });
+        listEl.appendChild(btn);
+      });
+
+      if (selectedMeetId) {
+        loadMeetingDetail(selectedMeetId);
+      }
+    } catch {}
+  }
+
+  async function loadMeetingDetail(id) {
+    const col = document.getElementById('meet-detail-col');
+    if (!col || !id) return;
+    try {
+      const res = await fetch(`/api/meeting/item?id=${encodeURIComponent(id)}`);
+      const data = await res.json();
+      if (!data.ok || !data.item) return;
+      const m = data.item;
+      const actions = m.actionItems || [];
+      const points = m.keyPoints || [];
+
+      col.innerHTML = `
+        <div class="meet-section">
+          <div class="meet-section-head">
+            <span class="micro-tag">RINGKASAN (SUMMARY)</span>
+            <div class="cal-nav">
+              <button class="chip-toggle" id="meet-open-docx-btn" title="Buka dokumen Minutes of Meeting di Microsoft Word">📄 Buka Word (.docx)</button>
+              <span class="count-pill">${escapeHtml(m.date)} · ${fmtDur(m.duration)}</span>
+            </div>
+          </div>
+          <div class="meet-summary-text">${escapeHtml(m.summary || '-')}</div>
+        </div>
+
+        <div class="meet-section">
+          <div class="meet-section-head">
+            <span class="micro-tag">POIN PENTING & KEPUTUSAN</span>
+          </div>
+          ${
+            points.length
+              ? `<ul class="meet-points-list">${points.map((p) => `<li>${escapeHtml(p)}</li>`).join('')}</ul>`
+              : `<div class="agenda-empty">Tidak ada poin khusus.</div>`
+          }
+        </div>
+
+        <div class="meet-section">
+          <div class="meet-section-head">
+            <span class="micro-tag">TAKE ACTION (${actions.length})</span>
+            ${
+              actions.length
+                ? `<button class="chip-toggle" id="push-all-actions-btn">➕ Semua ke Weekly Checklist</button>`
+                : ''
+            }
+          </div>
+          <div id="meet-actions-container"></div>
+        </div>
+
+        <div class="meet-section">
+          <div class="meet-section-head">
+            <span class="micro-tag">TRANSKRIP LENGKAP</span>
+            <button class="text-mini-btn" id="meet-del-btn" title="Hapus notulen & rekaman ini">Hapus</button>
+          </div>
+          <pre class="meet-transcript-pre">${escapeHtml(m.transcript || '(Kosong)')}</pre>
+        </div>
+      `;
+
+      const actWrap = col.querySelector('#meet-actions-container');
+      if (actions.length === 0) {
+        actWrap.innerHTML = `<div class="agenda-empty">Belum ada action item terdeteksi.</div>`;
+      } else {
+        actions.forEach((a) => {
+          const row = document.createElement('div');
+          row.className = 'meet-action-row';
+          const metaBits = [];
+          if (a.pic && a.pic !== '-') metaBits.push(`PIC: ${a.pic}`);
+          if (a.deadline && a.deadline !== '-') metaBits.push(`Target: ${a.deadline}`);
+          row.innerHTML = `
+            <div>
+              <div>${escapeHtml(a.task)}</div>
+              ${metaBits.length ? `<div class="meet-action-meta">${escapeHtml(metaBits.join(' · '))}</div>` : ''}
+            </div>
+            <button class="chip-toggle" title="Tambahkan ke Weekly Checklist">➕ Checklist</button>
+          `;
+          const btn = row.querySelector('button');
+          btn.addEventListener('click', () => {
+            addActionToWeeklyChecklist(a.task);
+            btn.textContent = '✓ Masuk';
+            btn.disabled = true;
+          });
+          actWrap.appendChild(row);
+        });
+      }
+
+      const pushAll = col.querySelector('#push-all-actions-btn');
+      if (pushAll) {
+        pushAll.addEventListener('click', () => {
+          actions.forEach((a) => addActionToWeeklyChecklist(a.task));
+          pushAll.textContent = '✓ Semua Masuk Checklist!';
+          pushAll.disabled = true;
+        });
+      }
+
+      const openDocxBtn = col.querySelector('#meet-open-docx-btn');
+      if (openDocxBtn) {
+        openDocxBtn.addEventListener('click', () => {
+          fetch('/api/meeting/open-docx', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: m.id }),
+          }).catch(() => {});
+        });
+      }
+
+      const delBtn = col.querySelector('#meet-del-btn');
+      if (delBtn) {
+        delBtn.addEventListener('click', async () => {
+          await fetch('/api/meeting/delete', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ id: m.id }),
+          }).catch(() => {});
+          selectedMeetId = null;
+          col.innerHTML = `<div class="agenda-empty">Catatan rapat dihapus.</div>`;
+          loadMeetingList();
+        });
+      }
+    } catch {}
+  }
+
+  async function pollMeetingStatus() {
+    try {
+      const res = await fetch('/api/meeting/status');
+      const st = await res.json();
+      const pill = document.getElementById('meet-ai-btn');
+      const pillLbl = document.getElementById('meet-ai-pill-label');
+      const recBtn = document.getElementById('meet-toggle-rec-btn');
+      const statusTxt = document.getElementById('meet-status-text');
+      const timerEl = document.getElementById('meet-timer');
+      const meterEl = document.getElementById('meet-level-bar');
+      if (!pill) return;
+
+      const isRec = st.state === 'recording';
+      const isProc = st.state === 'transcribing' || st.state === 'summarizing';
+
+      pill.classList.toggle('recording', isRec);
+      pill.classList.toggle('processing', isProc);
+      if (isRec) pillLbl.textContent = `REC ${fmtDur(st.elapsed)}`;
+      else if (isProc) pillLbl.textContent = '🤖 Merangkum...';
+      else pillLbl.textContent = '🎙️ Meet AI';
+
+      if (recBtn) {
+        recBtn.classList.toggle('is-recording', isRec);
+        recBtn.disabled = isProc;
+        if (isRec) recBtn.textContent = '⏹️ Stop & Buat Summary AI';
+        else if (isProc) recBtn.textContent = '⏳ AI Memproses...';
+        else recBtn.textContent = '🎙️ Mulai Rekam';
+      }
+
+      if (statusTxt) statusTxt.textContent = st.message || 'Siap merekam meeting';
+      if (timerEl) timerEl.textContent = fmtDur(st.elapsed);
+      if (meterEl) meterEl.style.width = isRec ? `${Math.round((st.level || 0) * 100)}%` : '0%';
+
+      if (lastSeenMeetState !== 'done' && st.state === 'done' && st.lastMeetingId) {
+        loadMeetingList(st.lastMeetingId);
+      }
+      lastSeenMeetState = st.state;
+    } catch {}
+  }
+
+  function bindMeetingAI() {
+    const panel = document.getElementById('meet-ai-panel');
+    const openBtn = document.getElementById('meet-ai-btn');
+    if (!panel || !openBtn) return;
+
+    openBtn.addEventListener('click', () => {
+      const willOpen = panel.classList.contains('hidden');
+      panel.classList.toggle('hidden');
+      if (willOpen) {
+        // Suggest today's Google Calendar meeting title if input is empty
+        const titleInput = document.getElementById('meet-title-input');
+        if (titleInput && !titleInput.value.trim()) {
+          const todayEvs = (gcalEventsByDate[dateKey(new Date())] || []).filter((e) => !e.allDay && !e.isHoliday);
+          if (todayEvs.length > 0) titleInput.value = todayEvs[0].title;
+        }
+        loadMeetingList();
+        pollMeetingStatus();
+      }
+    });
+
+    document.getElementById('close-meet-ai-btn').addEventListener('click', () => {
+      panel.classList.add('hidden');
+    });
+
+    document.getElementById('meet-open-folder-btn').addEventListener('click', () => {
+      fetch('/api/meeting/open-folder', { method: 'POST' }).catch(() => {});
+    });
+
+    document.querySelectorAll('.meet-mode-tab').forEach((tab) => {
+      tab.addEventListener('click', () => {
+        meetMode = tab.dataset.mode;
+        document.querySelectorAll('.meet-mode-tab').forEach((t) => t.classList.toggle('active', t === tab));
+      });
+    });
+
+    document.getElementById('meet-toggle-rec-btn').addEventListener('click', async () => {
+      if (lastSeenMeetState === 'recording') {
+        await fetch('/api/meeting/stop', { method: 'POST' }).catch(() => {});
+      } else {
+        const title = (document.getElementById('meet-title-input').value || '').trim();
+        await fetch('/api/meeting/start', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ title, mode: meetMode }),
+        }).catch(() => {});
+      }
+      pollMeetingStatus();
+    });
+
+    pollMeetingStatus();
+    meetPollTimer = setInterval(pollMeetingStatus, 1000);
+  }
+
+  // -------------------- Boot --------------------
+  async function boot() {
+    try {
+      const res = await fetch('/api/state');
+      const saved = await res.json();
+      state = { ...state, ...saved };
+    } catch {}
+
+    // Sync settings inputs
+    document.getElementById('setting-name').value = state.userName || 'Bestie';
+    document.getElementById('setting-card-opacity').value = state.cardOpacity ?? 34;
+    document.getElementById('setting-card-opacity-val').textContent = `${state.cardOpacity ?? 34}%`;
+    document.getElementById('setting-card-blur').value = state.cardBlur ?? 18;
+    document.getElementById('setting-card-blur-val').textContent = `${state.cardBlur ?? 18}px`;
+    document.getElementById('setting-dim').value = state.dimLevel ?? 24;
+    document.getElementById('setting-dim-val').textContent = `${state.dimLevel ?? 24}%`;
+    document.getElementById('setting-blur').value = state.blurLevel ?? 0;
+    document.getElementById('setting-blur-val').textContent = `${state.blurLevel ?? 0}px`;
+    document.getElementById('setting-kenburns').checked = state.kenBurns !== false;
+    document.getElementById('setting-meeting-notify').checked = state.meetingNotify !== false;
+    document.getElementById('setting-gcal-urls').value = (state.gcalUrls || []).join('\n');
+
+    applyTheme(state.theme || 'bento-glass');
+    applyGlassVisuals();
+    applyWallpaperVisuals();
+    updateWallpaperModeBadge();
+    renderMood();
+    updateEffectButton();
+    renderCalendar();
+    renderTodos();
+    updatePomoUI();
+    updateClock();
+    setInterval(updateClock, 1000);
+
+    bindUI();
+    bindRadioUI();
+    bindMeetingAI();
+    resizeCanvas();
+    requestAnimationFrame(renderAmbientLoop);
+
+    loadDailyWallpaper(false);
+    loadNews('top', false);
+    setInterval(() => loadNews(currentNewsCat, false), 900000);
+    loadGoogleCalendar(false);
+    setInterval(() => loadGoogleCalendar(false), 600000);
+    setInterval(checkMeetingReminders, 3000);
+    loadWeather();
+    setInterval(loadWeather, 1800000);
+  }
+
+  boot();
+})();

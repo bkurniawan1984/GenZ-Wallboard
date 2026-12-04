@@ -1,0 +1,44 @@
+# Prevent AI tools from reading internal meeting notes, audio, personal schedules, and secrets
+
+# === Internal Meeting Recordings, Transcripts, Summaries & MoM ===
+meetings/
+**/*.wav
+**/*.mp3
+**/*.m4a
+**/*.ogg
+**/*.docx
+**/*.pdf
+
+# === Personal Calendar, Zoom Links/Passcodes & Wallboard User State ===
+data/state.json
+data/gcal_imported.json
+data/config.json
+data/*.log
+
+# === Passwords, Secrets, API Keys, Tokens & Certificates ===
+.env
+.env.*
+**/*.env
+**/*password*
+**/*passwd*
+**/*secret*
+**/*credential*
+**/*token*
+**/*apikey*
+**/*api_key*
+**/secrets.json
+**/credentials.json
+**/token.json
+**/*.pem
+**/*.key
+**/*.p12
+**/*.pfx
+**/*.jks
+**/*.keystore
+
+# === Browser Profile & Local Session Data ===
+edge_profile/
+
+# === Personal Uploaded Wallpapers ===
+wallpapers/custom/
+wallpapers/cache/

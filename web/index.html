@@ -1,0 +1,477 @@
+<!DOCTYPE html>
+<html lang="id" data-theme="bento-glass">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Gen-Z Wallboard</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Caveat:wght@500;700&family=JetBrains+Mono:wght@500;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&family=Space+Grotesk:wght@600;700&display=swap"
+    rel="stylesheet"
+  />
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <!-- Live Daily Wallpaper Stack -->
+  <div class="wallpaper-stage" id="wallpaper-stage">
+    <div class="wallpaper-img active" id="wp-a"></div>
+    <div class="wallpaper-img" id="wp-b"></div>
+    <video class="wallpaper-video" id="wp-video" autoplay loop muted playsinline></video>
+    <div class="wallpaper-aurora-fallback"></div>
+    <div class="wallpaper-overlay" id="wp-overlay"></div>
+    <canvas id="ambient-canvas"></canvas>
+    <div class="grain-overlay"></div>
+  </div>
+
+  <!-- Main Wallboard Shell -->
+  <div class="wallboard-shell">
+    <!-- Top Floating Pill Bar -->
+    <header class="top-bar">
+      <div class="top-left">
+        <div class="glass-pill greeting-pill" id="greeting-pill" title="Klik untuk ubah nama">
+          <span class="pulse-dot"></span>
+          <span id="greeting-text">Selamat pagi, Bestie ✨</span>
+        </div>
+
+        <button class="glass-pill mood-pill" id="mood-btn" title="Klik untuk ganti mood kerja">
+          <span id="mood-text">🔥 Locked In</span>
+        </button>
+
+        <div class="glass-pill weather-pill hidden" id="weather-pill">
+          <span id="weather-icon">🌤️</span>
+          <span id="weather-text">--°C</span>
+        </div>
+      </div>
+
+      <div class="top-center">
+        <div class="glass-pill wp-credit-pill" id="wp-credit-pill">
+          <button class="wp-badge wp-mode-btn" id="wp-mode-btn" title="Klik untuk ganti koleksi wallpaper (Nature / Bing Daily / Semua)">🌿 NATURE</button>
+          <span class="wp-title" id="wp-title">Memuat pemandangan alam...</span>
+          <button class="icon-mini-btn" id="next-wp-btn" title="Ganti pemandangan berikutnya">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+              <polyline points="23 4 23 10 17 10"></polyline>
+              <path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"></path>
+            </svg>
+          </button>
+        </div>
+      </div>
+
+      <div class="top-right">
+        <div class="glass-pill theme-dock" role="group" aria-label="Pilih Tema">
+          <button class="theme-dot" data-theme="bento-glass" title="Bento Glass (Default)" style="--dot: linear-gradient(135deg,#ff9f80,#ffd6a5)"></button>
+          <button class="theme-dot" data-theme="matcha" title="Matcha Study Desk" style="--dot: linear-gradient(135deg,#94c9a9,#e6e2c3)"></button>
+          <button class="theme-dot" data-theme="lofi-night" title="Cozy Lo-Fi Night" style="--dot: linear-gradient(135deg,#8b5cf6,#38bdf8)"></button>
+          <button class="theme-dot" data-theme="y2k" title="Y2K Pop" style="--dot: linear-gradient(135deg,#d9f99d,#f472b6)"></button>
+          <button class="theme-dot" data-theme="sunset" title="Golden Sunset" style="--dot: linear-gradient(135deg,#fb7185,#f59e0b)"></button>
+        </div>
+
+        <button class="glass-pill effect-pill" id="effect-btn" title="Ganti efek live wallpaper">
+          <span id="effect-label">✨ Fireflies</span>
+        </button>
+
+        <button class="glass-pill meet-ai-pill" id="meet-ai-btn" title="AI Meeting Recorder & Summary (Offline / Zoom / GMeet)">
+          <span class="meet-rec-dot" id="meet-rec-dot"></span>
+          <span id="meet-ai-pill-label">🎙️ Meet AI</span>
+        </button>
+
+        <button class="glass-pill icon-pill" id="zen-btn" title="Mode Intip Wallpaper (sembunyikan/tampilkan kotak)">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+            <circle cx="12" cy="12" r="3"></circle>
+          </svg>
+        </button>
+
+        <button class="glass-pill icon-pill" id="settings-btn" title="Pengaturan Wallboard">
+          <svg viewBox="0 0 24 24" width="17" height="17" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+        </button>
+      </div>
+    </header>
+
+    <!-- Floating 1-Minute Pre-Meeting Alert Banner -->
+    <div class="meeting-alert-banner hidden" id="meeting-alert-banner" role="alert">
+      <div class="meeting-alert-left">
+        <span class="meeting-alert-bell">🔔</span>
+        <div class="meeting-alert-info">
+          <div class="meeting-alert-kicker" id="meeting-alert-kicker">MEETING 1 MENIT LAGI</div>
+          <div class="meeting-alert-title" id="meeting-alert-title">Meeting Mingguan</div>
+        </div>
+      </div>
+      <div class="meeting-alert-actions">
+        <button class="primary-pill-btn hidden" id="meeting-alert-join">🚀 Join</button>
+        <button class="ghost-pill-btn" id="meeting-alert-dismiss">Tutup</button>
+      </div>
+    </div>
+
+    <!-- Main 3-Column Bento Grid -->
+    <main class="bento-grid">
+      <!-- LEFT COLUMN: Clock + Focus Timer + Quote -->
+      <section class="bento-col col-left">
+        <!-- Hero Clock Card -->
+        <article class="bento-card clock-card">
+          <div class="card-top-row">
+            <span class="micro-tag">LOCAL TIME · WIB</span>
+          </div>
+
+          <div class="clock-display" id="clock-display">
+            <span class="clock-hm" id="clock-hour">10</span><span class="clock-colon">:</span><span class="clock-hm" id="clock-min">38</span>
+            <div class="clock-side">
+              <span class="clock-sec" id="clock-sec">00</span>
+            </div>
+          </div>
+
+          <div class="date-line" id="date-line">Senin, 30 November 2026</div>
+
+          <div class="progress-stack">
+            <div class="progress-item">
+              <div class="progress-meta">
+                <span>Hari ini</span>
+                <span id="day-pct">0%</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill" id="day-bar"></div></div>
+            </div>
+            <div class="progress-item">
+              <div class="progress-meta">
+                <span id="year-label">Tahun 2026</span>
+                <span id="year-pct">0%</span>
+              </div>
+              <div class="progress-track"><div class="progress-fill alt" id="year-bar"></div></div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Focus / Pomodoro Card -->
+        <article class="bento-card focus-card">
+          <div class="card-top-row">
+            <span class="micro-tag">FOCUS TIMER</span>
+            <div class="pomo-modes">
+              <button class="pomo-mode active" data-min="25">25m</button>
+              <button class="pomo-mode" data-min="5">5m</button>
+              <button class="pomo-mode" data-min="15">15m</button>
+            </div>
+          </div>
+
+          <div class="pomo-body">
+            <div class="pomo-ring-wrap">
+              <svg class="pomo-ring" viewBox="0 0 120 120">
+                <circle class="ring-bg" cx="60" cy="60" r="50"></circle>
+                <circle class="ring-fg" id="pomo-ring-fg" cx="60" cy="60" r="50"></circle>
+              </svg>
+              <div class="pomo-time" id="pomo-time">25:00</div>
+            </div>
+
+            <div class="pomo-controls">
+              <div class="pomo-status" id="pomo-status">Siap untuk deep work ✨</div>
+              <div class="pomo-btns">
+                <button class="primary-pill-btn" id="pomo-toggle">Mulai</button>
+                <button class="ghost-pill-btn" id="pomo-reset">Reset</button>
+              </div>
+            </div>
+          </div>
+        </article>
+
+        <!-- Live Indonesia News Card -->
+        <article class="bento-card news-card">
+          <div class="card-top-row news-top-row">
+            <div class="news-title-wrap">
+              <span class="news-live-dot"></span>
+              <span class="micro-tag">BERITA INDONESIA</span>
+            </div>
+            <div class="news-controls">
+              <div class="news-tabs" role="tablist">
+                <button class="news-tab active" data-cat="top">Top</button>
+                <button class="news-tab" data-cat="bisnis">Bisnis</button>
+                <button class="news-tab" data-cat="tekno">Tekno</button>
+              </div>
+              <button class="icon-mini-btn" id="refresh-news-btn" title="Muat ulang berita terbaru">↻</button>
+            </div>
+          </div>
+          <div class="news-list" id="news-list">
+            <div class="agenda-empty">Memuat berita terbaru Indonesia...</div>
+          </div>
+        </article>
+      </section>
+
+      <!-- CENTER COLUMN: Open Scenic Live Wallpaper + Floating Mini Radio Dock -->
+      <section class="bento-col col-center" id="col-center">
+        <div class="radio-dock-wrap" id="radio-dock-wrap">
+          <!-- Station Picker Popover (opens upward cleanly) -->
+          <div class="radio-station-popover hidden" id="radio-station-popover">
+            <div class="radio-pop-header">
+              <span>📻 Radio Indonesia Live</span>
+              <button class="icon-mini-btn" id="close-radio-pop-btn">✕</button>
+            </div>
+            <div class="radio-station-list" id="radio-station-list"></div>
+          </div>
+
+          <!-- Compact Floating Glass Radio Pill -->
+          <div class="radio-dock" id="radio-dock">
+            <button class="radio-info-btn" id="radio-list-btn" title="Klik untuk pilih stasiun radio">
+              <div class="radio-eq" id="radio-eq" aria-hidden="true">
+                <span></span><span></span><span></span><span></span>
+              </div>
+              <div class="radio-meta">
+                <div class="radio-name-row">
+                  <span class="radio-name" id="radio-station-name">Delta FM</span>
+                  <span class="radio-freq" id="radio-station-freq">99.1 FM</span>
+                </div>
+                <span class="radio-status" id="radio-status">Lagu Enak & Santai</span>
+              </div>
+              <span class="radio-chevron">▴</span>
+            </button>
+
+            <div class="radio-controls">
+              <button class="icon-mini-btn" id="radio-prev-btn" title="Stasiun sebelumnya">⏮</button>
+              <button class="radio-play-btn" id="radio-play-btn" title="Putar / Jeda Radio">▶</button>
+              <button class="icon-mini-btn" id="radio-next-btn" title="Stasiun berikutnya">⏭</button>
+            </div>
+
+            <div class="radio-vol-wrap">
+              <button class="icon-mini-btn" id="radio-mute-btn" title="Bisukan / Suarakan">🔊</button>
+              <input type="range" id="radio-volume" class="radio-volume" min="0" max="100" value="70" title="Volume Radio" />
+            </div>
+          </div>
+          <audio id="radio-audio" preload="none"></audio>
+        </div>
+      </section>
+
+      <!-- RIGHT COLUMN: Interactive Calendar + Weekly Checklist -->
+      <section class="bento-col col-right" id="col-right">
+        <!-- Calendar + Day Agenda Card -->
+        <article class="bento-card calendar-card">
+          <div class="cal-header">
+            <div>
+              <div class="cal-tag-row">
+                <span class="micro-tag">CALENDAR</span>
+                <button class="gcal-status-pill" id="gcal-status-btn" title="Sinkronisasi Google Calendar">
+                  <span class="gcal-dot"></span>
+                  <span id="gcal-status-text">Google Sync</span>
+                </button>
+              </div>
+              <h3 class="cal-month-title" id="cal-month-title">November 2026</h3>
+            </div>
+            <div class="cal-nav">
+              <button class="icon-mini-btn" id="cal-prev" title="Bulan sebelumnya">‹</button>
+              <button class="chip-toggle" id="cal-today">Hari Ini</button>
+              <button class="icon-mini-btn" id="cal-next" title="Bulan berikutnya">›</button>
+            </div>
+          </div>
+
+          <div class="cal-weekdays">
+            <span>Sen</span><span>Sel</span><span>Rab</span><span>Kam</span><span>Jum</span><span>Sab</span><span>Min</span>
+          </div>
+          <div class="cal-days" id="cal-days"></div>
+
+          <div class="agenda-panel">
+            <div class="agenda-header">
+              <span class="agenda-date-label" id="agenda-date-label">Jadwal Hari Ini</span>
+              <span class="agenda-count" id="agenda-count">0 acara</span>
+            </div>
+            <div class="agenda-list" id="agenda-list"></div>
+            <form class="agenda-form" id="agenda-form">
+              <div class="time-picker-wrap">
+                <input type="text" id="agenda-time" class="agenda-time-input" value="14:00" placeholder="14:00" maxlength="5" inputmode="numeric" title="Klik untuk pilih jam 24 jam atau ketik langsung (HH:MM)" />
+                <div class="time-picker-popover hidden" id="time-picker-popover">
+                  <div class="tp-col">
+                    <div class="tp-head">JAM</div>
+                    <div class="tp-list" id="tp-hours"></div>
+                  </div>
+                  <div class="tp-col">
+                    <div class="tp-head">MENIT</div>
+                    <div class="tp-list" id="tp-mins"></div>
+                  </div>
+                </div>
+              </div>
+              <input type="text" id="agenda-input" class="agenda-text-input" placeholder="+ Tambah jadwal di tanggal ini..." maxlength="70" />
+              <button type="submit" class="agenda-add-btn" title="Tambah jadwal">+</button>
+            </form>
+          </div>
+        </article>
+
+        <!-- Weekly Checklist Card -->
+        <article class="bento-card todo-card">
+          <div class="card-top-row todo-header-row">
+            <div class="board-title-group">
+              <span class="micro-tag">WEEKLY CHECKLIST</span>
+              <span class="count-pill" id="todo-progress">0/0</span>
+            </div>
+            <div class="cal-nav">
+              <button class="icon-mini-btn" id="swap-right-col-btn" title="Tukar posisi Weekly Checklist ke atas / bawah">⇅</button>
+              <button class="icon-mini-btn" id="week-prev" title="Minggu sebelumnya">‹</button>
+              <button class="chip-toggle" id="week-current" title="Kembali ke minggu ini">Minggu Ini</button>
+              <button class="icon-mini-btn" id="week-next" title="Minggu berikutnya">›</button>
+            </div>
+          </div>
+
+          <div class="week-range-row">
+            <span class="week-range-label" id="week-range-label">30 Nov – 4 Des</span>
+            <div class="progress-track week-progress-track">
+              <div class="progress-fill" id="week-todo-bar"></div>
+            </div>
+            <button class="text-mini-btn hidden" id="carry-over-btn" title="Pindahkan tugas yang belum selesai ke minggu ini">↪ Bawa</button>
+            <button class="text-mini-btn" id="clear-done-btn" title="Hapus yang sudah selesai di minggu ini">Clear</button>
+          </div>
+
+          <div class="week-tabs" id="week-tabs" role="tablist">
+            <button class="week-tab active" data-day="all">Semua</button>
+            <button class="week-tab" data-day="Sen">Sen</button>
+            <button class="week-tab" data-day="Sel">Sel</button>
+            <button class="week-tab" data-day="Rab">Rab</button>
+            <button class="week-tab" data-day="Kam">Kam</button>
+            <button class="week-tab" data-day="Jum">Jum</button>
+          </div>
+
+          <div class="todo-list" id="todo-list"></div>
+
+          <form class="todo-form" id="todo-form">
+            <input type="text" id="todo-input" placeholder="+ Tambah target minggu ini..." maxlength="90" />
+            <button type="submit" class="agenda-add-btn" title="Tambah tugas">+</button>
+          </form>
+        </article>
+      </section>
+    </main>
+  </div>
+
+  <!-- Settings Popover -->
+  <div class="settings-popover hidden" id="settings-popover">
+    <div class="popover-header">
+      <h4>Wallboard Settings</h4>
+      <button class="icon-mini-btn" id="close-settings-btn">✕</button>
+    </div>
+
+    <div class="setting-row">
+      <label for="setting-name">Nama Panggilan</label>
+      <input type="text" id="setting-name" placeholder="Bestie" maxlength="24" />
+    </div>
+
+    <div class="setting-row">
+      <div class="setting-label-line">
+        <label for="setting-card-opacity">Transparansi Kotak Widget</label>
+        <span id="setting-card-opacity-val">34%</span>
+      </div>
+      <input type="range" id="setting-card-opacity" min="0" max="90" value="34" />
+    </div>
+
+    <div class="setting-row">
+      <div class="setting-label-line">
+        <label for="setting-card-blur">Efek Blur Kaca Widget</label>
+        <span id="setting-card-blur-val">18px</span>
+      </div>
+      <input type="range" id="setting-card-blur" min="0" max="30" value="18" />
+    </div>
+
+    <div class="setting-row">
+      <div class="setting-label-line">
+        <label for="setting-dim">Kegelapan Wallpaper</label>
+        <span id="setting-dim-val">24%</span>
+      </div>
+      <input type="range" id="setting-dim" min="0" max="75" value="24" />
+    </div>
+
+    <div class="setting-row">
+      <div class="setting-label-line">
+        <label for="setting-blur">Blur Wallpaper</label>
+        <span id="setting-blur-val">0px</span>
+      </div>
+      <input type="range" id="setting-blur" min="0" max="16" value="0" />
+    </div>
+
+    <div class="setting-toggle-row">
+      <span>Gerakan Live Wallpaper (Ken Burns)</span>
+      <input type="checkbox" id="setting-kenburns" checked />
+    </div>
+
+    <div class="setting-toggle-row">
+      <span>🔔 Notifikasi 1 Menit Sebelum Meeting</span>
+      <input type="checkbox" id="setting-meeting-notify" checked />
+    </div>
+
+    <button class="ghost-pill-btn" id="test-notify-btn">🔔 Tes Notifikasi Meeting</button>
+
+    <div class="setting-divider"></div>
+
+    <div class="setting-row">
+      <div class="setting-label-line">
+        <label for="setting-gcal-urls">📅 Google Calendar (iCal URL)</label>
+        <span id="setting-gcal-badge" class="gcal-mini-status">Belum disambung</span>
+      </div>
+      <textarea id="setting-gcal-urls" rows="2" placeholder="Tempel Secret address in iCal format (.ics) dari Google Calendar..."></textarea>
+      <button class="ghost-pill-btn" id="sync-gcal-btn">🔄 Sync Google Calendar Sekarang</button>
+      <p class="setting-hint">
+        Buka <b>Google Calendar → Settings → klik kalendermu → Integrate calendar →</b> salin <b>Secret address in iCal format</b>.
+      </p>
+    </div>
+
+    <div class="setting-divider"></div>
+
+    <div class="setting-actions">
+      <label class="primary-pill-btn upload-label">
+        📁 Upload Foto / Video Live (.mp4)
+        <input type="file" id="upload-wp-input" accept="image/png,image/jpeg,image/webp,video/mp4,video/webm" hidden />
+      </label>
+      <button class="ghost-pill-btn" id="open-wp-folder-btn">Buka Folder Wallpaper</button>
+    </div>
+
+    <p class="setting-hint">
+      Tips: Taruh banyak foto aesthetic di folder <code>wallpapers/custom</code> supaya ikut berputar di wallboard kamu!
+    </p>
+  </div>
+
+  <!-- AI Meeting Recorder & Summary Panel -->
+  <div class="meet-ai-panel hidden" id="meet-ai-panel">
+    <div class="popover-header">
+      <div>
+        <h4>🎙️ AI Meeting Assistant (Lokal & Privat)</h4>
+        <div class="meet-sub">Whisper AI + Ollama qwen2.5 · Offline / Zoom / GMeet</div>
+      </div>
+      <div class="cal-nav">
+        <button class="ghost-pill-btn" id="meet-open-folder-btn" title="Buka folder hasil notulen .md">📁 Notulen</button>
+        <button class="icon-mini-btn" id="close-meet-ai-btn">✕</button>
+      </div>
+    </div>
+
+    <!-- Recorder Bar -->
+    <div class="meet-rec-box">
+      <div class="meet-rec-top">
+        <input type="text" id="meet-title-input" class="meet-title-input" placeholder="Judul meeting (mis. Weekly Sync Tim)..." maxlength="80" />
+        <div class="meet-mode-tabs">
+          <button class="meet-mode-tab active" data-mode="online" title="Rekam suara kamu (Mic) + peserta lain (Speaker/Headset)">💻 Zoom/GMeet</button>
+          <button class="meet-mode-tab" data-mode="offline" title="Rekam ruang rapat lewat Mikrofon saja">🏢 Offline</button>
+        </div>
+      </div>
+
+      <div class="meet-rec-controls">
+        <button class="primary-pill-btn meet-rec-btn" id="meet-toggle-rec-btn">🎙️ Mulai Rekam</button>
+        <div class="meet-live-status">
+          <div class="meet-status-line">
+            <span id="meet-status-text">Siap merekam — 100% lokal di laptop kamu</span>
+            <span class="meet-timer" id="meet-timer">00:00</span>
+          </div>
+          <div class="progress-track meet-meter-track">
+            <div class="progress-fill meet-meter-fill" id="meet-level-bar"></div>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Two-pane Body: History List + Summary/Action Viewer -->
+    <div class="meet-body">
+      <div class="meet-history-col">
+        <div class="micro-tag">RIWAYAT MEETING</div>
+        <div class="meet-history-list" id="meet-history-list">
+          <div class="agenda-empty">Belum ada rekaman meeting.</div>
+        </div>
+      </div>
+
+      <div class="meet-detail-col" id="meet-detail-col">
+        <div class="agenda-empty">Mulai rekam meeting (atau pilih riwayat di kiri) untuk melihat <b>Summary</b>, <b>Poin Penting</b>, dan <b>Take Action</b> hasil AI! ✨</div>
+      </div>
+    </div>
+  </div>
+
+  <script src="/app.js"></script>
+</body>
+</html>

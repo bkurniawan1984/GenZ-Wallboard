@@ -1,0 +1,56 @@
+# === Internal Meeting Recordings, Transcripts & MoM Documents ===
+meetings/
+*.wav
+*.mp3
+*.m4a
+*.ogg
+*.docx
+*.pdf
+
+# === Personal State, Google Calendar Data & Private Links ===
+data/state.json
+data/gcal_imported.json
+data/config.json
+data/*.log
+data/*.tmp
+
+# === Secrets, Passwords, API Keys, Tokens & Certificates ===
+.env
+.env.*
+*.env
+*password*
+*passwd*
+*secret*
+*credential*
+*token*
+*apikey*
+*api_key*
+secrets.json
+credentials.json
+token.json
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+
+# === Browser Profile (Cookies / Sessions / Cache) ===
+edge_profile/
+
+# === Wallpaper Cache & Personal Uploads ===
+wallpapers/cache/
+wallpapers/custom/
+
+# === Python / OS / Runtime Artifacts ===
+__pycache__/
+*.py[cod]
+*.log
+*.tmp
+*.bak
+.venv/
+venv/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.lnk
