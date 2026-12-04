@@ -786,7 +786,8 @@ class WallboardHTTPHandler(http.server.BaseHTTPRequestHandler):
                 payload = json.loads(body.decode("utf-8")) if body else {}
                 title = str(payload.get("title") or "")
                 mode = str(payload.get("mode") or "online")
-                return self._send_json(MEETING_AI.start_recording(title=title, mode=mode))
+                participants = payload.get("participants")
+                return self._send_json(MEETING_AI.start_recording(title=title, mode=mode, participants=participants))
             except Exception as e:
                 return self._send_json({"ok": False, "error": str(e)}, status=400)
 
@@ -798,6 +799,26 @@ class WallboardHTTPHandler(http.server.BaseHTTPRequestHandler):
                 payload = json.loads(body.decode("utf-8")) if body else {}
                 ok = MEETING_AI.delete_meeting(str(payload.get("id") or ""))
                 return self._send_json({"ok": ok})
+            except Exception as e:
+                return self._send_json({"ok": False, "error": str(e)}, status=400)
+
+        if route == "/api/meeting/rename":
+            try:
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                mid = str(payload.get("id") or "")
+                new_title = str(payload.get("title") or "")
+                res = MEETING_AI.rename_meeting(mid, new_title)
+                return self._send_json(res, status=200 if res.get("ok") else 400)
+            except Exception as e:
+                return self._send_json({"ok": False, "error": str(e)}, status=400)
+
+        if route == "/api/meeting/participants":
+            try:
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                mid = str(payload.get("id") or "")
+                participants = payload.get("participants", [])
+                res = MEETING_AI.update_participants(mid, participants)
+                return self._send_json(res, status=200 if res.get("ok") else 400)
             except Exception as e:
                 return self._send_json({"ok": False, "error": str(e)}, status=400)
 

@@ -21,8 +21,27 @@ TARGET_SR = 16000
 
 def _slugify(text: str) -> str:
     s = re.sub(r"[^a-zA-Z0-9\s_-]+", "", text or "meeting").strip().lower()
-    s = re.sub(r"[\s-]+", "_", s)[:42]
+    s = re.sub(r"[\s-]+", "_", s)[:42].strip("_")
     return s or "meeting"
+
+
+def _parse_participants(raw) -> list[str]:
+    if raw is None:
+        return []
+    if isinstance(raw, str):
+        parts = re.split(r"[,;\n]+", raw)
+    elif isinstance(raw, (list, tuple)):
+        parts = [str(x) for x in raw]
+    else:
+        parts = [str(raw)]
+    out = []
+    seen = set()
+    for p in parts:
+        ps = p.strip()
+        if ps and ps.lower() not in seen:
+            seen.add(ps.lower())
+            out.append(ps[:60])
+    return out
 
 
 def _resample_to_16k_mono(pcm_bytes: bytes, channels: int, src_sr: int) -> np.ndarray:
@@ -63,6 +82,8 @@ class MeetingAIAssistant:
         self._status_msg = "Siap merekam meeting (Offline / Zoom / GMeet)"
         self._error = None
         self._title = ""
+        self._auto_title = False
+        self._participants = []
         self._mode = "online"  # online (mic + speaker) | offline (mic only)
         self._started_at = 0.0
         self._level = 0.0
@@ -164,6 +185,173 @@ class MeetingAIAssistant:
             return json.loads(p.read_text(encoding="utf-8"))
         except Exception:
             return None
+
+    def _unique_meeting_id(self, year_dir: Path, prefix: str, title: str, exclude_id: str = "") -> str:
+        base = f"{prefix}_{_slugify(title)}"
+        if base == exclude_id or not (year_dir / f"{base}.json").exists():
+            return base
+        idx = 2
+        while True:
+            cand = f"{base}_{idx}"
+            if cand == exclude_id or not (year_dir / f"{cand}.json").exists():
+                return cand
+            idx += 1
+
+    def _render_markdown(self, record: dict) -> str:
+        title = record.get("title") or "Meeting Notes"
+        date_str = str(record.get("date") or "")
+        time_str = str(record.get("time") or "")
+        try:
+            dt = datetime.datetime.strptime(f"{date_str} {time_str}", "%Y-%m-%d %H:%M")
+            date_disp = dt.strftime("%d %B %Y, %H:%M WIB")
+        except Exception:
+            date_disp = f"{date_str}, {time_str} WIB".strip(", ")
+
+        mode = record.get("mode", "online")
+        duration_sec = int(record.get("duration") or 0)
+        participants_str = ", ".join(record.get("participants") or []) or "-"
+        md_lines = [
+            f"# {title}",
+            f"- **Tanggal**: {date_disp}",
+            f"- **Peserta**: {participants_str}",
+            f"- **Mode**: {'Zoom / GMeet (Mic + Speaker)' if mode == 'online' else 'Meeting Offline (Mic)'}",
+            f"- **Durasi**: {_format_ts(duration_sec)}",
+            f"- **AI Model**: Whisper Local + Ollama `{record.get('model', 'qwen2.5')}`",
+            "",
+            "## Ringkasan (Summary)",
+            record.get("summary", ""),
+            "",
+            "## Poin Penting & Keputusan",
+        ]
+        if record.get("keyPoints"):
+            for kp in record["keyPoints"]:
+                md_lines.append(f"- {kp}")
+        else:
+            md_lines.append("- *(Tidak ada poin khusus)*")
+
+        md_lines.extend(["", "## Take Action (Action Items)"])
+        if record.get("actionItems"):
+            for item in record["actionItems"]:
+                pic = f" — **PIC**: {item['pic']}" if item.get("pic") and item["pic"] != "-" else ""
+                dl = f" *(Target: {item['deadline']})*" if item.get("deadline") and item["deadline"] != "-" else ""
+                md_lines.append(f"- [ ] {item['task']}{pic}{dl}")
+        else:
+            md_lines.append("- *(Belum ada action item spesifik)*")
+
+        md_lines.extend(["", "## Transkrip Lengkap", "```text", record.get("transcript") or "(Kosong)", "```", ""])
+        return "\n".join(md_lines)
+
+    def rename_meeting(self, meeting_id: str, new_title: str) -> dict:
+        clean_title = (new_title or "").strip()[:100]
+        if not clean_title:
+            return {"ok": False, "error": "Judul meeting tidak boleh kosong."}
+
+        safe_id = Path(meeting_id or "").name
+        jp = self._find_meeting_json(safe_id)
+        if not jp:
+            return {"ok": False, "error": "Meeting tidak ditemukan."}
+
+        try:
+            record = json.loads(jp.read_text(encoding="utf-8"))
+        except Exception as e:
+            return {"ok": False, "error": f"Gagal membaca data meeting: {e}"}
+
+        old_id = str(record.get("id") or jp.stem)
+        year_dir = jp.parent
+        m = re.match(r"^(\d{4}-\d{2}-\d{2}_\d{4})_", old_id)
+        if m:
+            prefix = m.group(1)
+        else:
+            d_part = str(record.get("date") or datetime.date.today().strftime("%Y-%m-%d"))
+            t_part = str(record.get("time") or "00:00").replace(":", "")
+            prefix = f"{d_part}_{t_part}"
+
+        new_id = self._unique_meeting_id(year_dir, prefix, clean_title, exclude_id=old_id)
+        record["title"] = clean_title
+        record["id"] = new_id
+
+        # Rename audio file if meeting_id changed
+        old_audio_str = str(record.get("audioFile") or "")
+        old_audio = Path(old_audio_str) if old_audio_str else (year_dir / "audio" / f"{old_id}.wav")
+        if new_id != old_id and old_audio.exists():
+            new_audio = old_audio.parent / f"{new_id}.wav"
+            try:
+                old_audio.rename(new_audio)
+                record["audioFile"] = str(new_audio)
+            except Exception:
+                record["audioFile"] = str(old_audio)
+
+        # Write updated Markdown
+        md_path = year_dir / f"{new_id}.md"
+        md_path.write_text(self._render_markdown(record), encoding="utf-8")
+        record["mdFile"] = str(md_path)
+
+        # Regenerate Word (.docx)
+        warning = ""
+        try:
+            docx_path = self.save_docx_mom(record)
+            record["docxFile"] = str(docx_path)
+        except Exception as e:
+            warning = f"Judul tersimpan, tetapi file Word (.docx) tidak bisa diperbarui (mungkin sedang dibuka): {e}"
+
+        # Write updated JSON
+        new_jp = year_dir / f"{new_id}.json"
+        new_jp.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+
+        # Clean up old files if ID changed
+        if new_id != old_id:
+            for old_p in (
+                jp,
+                year_dir / f"{old_id}.md",
+                year_dir / f"{old_id}.docx",
+            ):
+                if old_p.exists() and old_p.resolve() != new_jp.resolve():
+                    try:
+                        old_p.unlink(missing_ok=True)
+                    except Exception:
+                        pass
+
+        with self._lock:
+            if self._last_meeting_id == old_id:
+                self._last_meeting_id = new_id
+
+        res = {"ok": True, "item": record}
+        if warning:
+            res["warning"] = warning
+        return res
+
+    def update_participants(self, meeting_id: str, participants) -> dict:
+        safe_id = Path(meeting_id or "").name
+        jp = self._find_meeting_json(safe_id)
+        if not jp:
+            return {"ok": False, "error": "Meeting tidak ditemukan."}
+
+        try:
+            record = json.loads(jp.read_text(encoding="utf-8"))
+        except Exception as e:
+            return {"ok": False, "error": f"Gagal membaca data meeting: {e}"}
+
+        clean_list = _parse_participants(participants)
+        record["participants"] = clean_list
+
+        year_dir = jp.parent
+        mid = str(record.get("id") or jp.stem)
+        md_path = year_dir / f"{mid}.md"
+        md_path.write_text(self._render_markdown(record), encoding="utf-8")
+        record["mdFile"] = str(md_path)
+
+        warning = ""
+        try:
+            docx_path = self.save_docx_mom(record)
+            record["docxFile"] = str(docx_path)
+        except Exception as e:
+            warning = f"Peserta tersimpan, tetapi file Word (.docx) tidak bisa diperbarui (mungkin sedang dibuka): {e}"
+
+        jp.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        res = {"ok": True, "item": record}
+        if warning:
+            res["warning"] = warning
+        return res
 
     def delete_meeting(self, meeting_id: str) -> bool:
         safe_id = Path(meeting_id).name
@@ -379,7 +567,7 @@ class MeetingAIAssistant:
             return None
         return self.save_docx_mom(rec)
 
-    def start_recording(self, title: str = "", mode: str = "online") -> dict:
+    def start_recording(self, title: str = "", mode: str = "online", participants=None) -> dict:
         if pyaudio is None:
             return {"ok": False, "error": "Paket pyaudiowpatch belum terpasang."}
 
@@ -388,8 +576,11 @@ class MeetingAIAssistant:
                 return {"ok": False, "error": f"Sedang dalam proses: {self._state}"}
             self._state = "recording"
             self._error = None
-            self._title = (title or "").strip() or f"Meeting {datetime.datetime.now().strftime('%d %b %H:%M')}"
+            clean_title = (title or "").strip()
             self._mode = "offline" if mode == "offline" else "online"
+            self._auto_title = not bool(clean_title)
+            self._title = clean_title
+            self._participants = _parse_participants(participants)
             self._started_at = time.time()
             self._level = 0.0
             self._mic_chunks = []
@@ -544,7 +735,9 @@ class MeetingAIAssistant:
             pcm16 = (np.clip(mixed, -1.0, 1.0) * 32767.0).astype(np.int16)
 
             now = datetime.datetime.now()
-            meeting_id = f"{now.strftime('%Y-%m-%d_%H%M')}_{_slugify(self._title)}"
+            year_dir = self._year_dir(now.year)
+            init_slug_src = self._title or ("meeting_offline" if self._mode == "offline" else "meeting")
+            meeting_id = self._unique_meeting_id(year_dir, now.strftime("%Y-%m-%d_%H%M"), init_slug_src)
             wav_path = self._year_audio_dir(now.year) / f"{meeting_id}.wav"
             with wave.open(str(wav_path), "wb") as wf:
                 wf.setnchannels(1)
@@ -553,7 +746,16 @@ class MeetingAIAssistant:
                 wf.writeframes(pcm16.tobytes())
 
             # Process pipeline: Whisper -> Ollama -> Save Markdown + JSON
-            self._process_audio_file(wav_path, meeting_id, self._title, self._mode, duration_sec, now)
+            self._process_audio_file(
+                wav_path,
+                meeting_id,
+                self._title,
+                self._mode,
+                duration_sec,
+                now,
+                auto_title=self._auto_title,
+                participants=list(self._participants),
+            )
 
         except Exception as e:
             with self._lock:
@@ -630,9 +832,16 @@ class MeetingAIAssistant:
             pass
         return "qwen2.5:latest"
 
-    def _summarize_with_ollama(self, title: str, transcript: str) -> dict:
+    def _summarize_with_ollama(
+        self,
+        title: str,
+        transcript: str,
+        auto_title: bool = False,
+        extract_participants: bool = True,
+    ) -> dict:
         if not transcript.strip():
             return {
+                "title": "",
                 "participants": [],
                 "summary": "Tidak ada percakapan suara yang terdeteksi pada rekaman ini.",
                 "keyPoints": [],
@@ -641,27 +850,46 @@ class MeetingAIAssistant:
 
         model = self._pick_ollama_model()
         clipped = transcript[:9500]
+        header_line = (
+            "Analisis transkrip rapat berikut."
+            if auto_title
+            else f'Analisis transkrip rapat berikut untuk meeting berjudul "{title}".'
+        )
+        req_lines = []
+        schema_lines = []
+        if auto_title:
+            req_lines.append(
+                '"title": judul rapat singkat, jelas, dan profesional dalam Bahasa Indonesia (3 sampai 8 kata, tanpa tanda kutip) yang merangkum topik utama pembicaraan.'
+            )
+            schema_lines.append('  "title": "Judul Singkat Topik Rapat",')
+        if extract_participants:
+            req_lines.append(
+                '"participants": daftar unik nama peserta atau tim yang disebut/terlibat dalam rapat (mis. "Pak Budi", "Bu Sari", "Tim Produk", "Tim Operasional").'
+            )
+            schema_lines.append('  "participants": ["Nama / Tim 1", "Nama / Tim 2"],')
+        req_lines.append('"summary": 3-4 kalimat ringkasan eksekutif dalam Bahasa Indonesia yang rapi dan jelas.')
+        schema_lines.append('  "summary": "...",')
+        req_lines.append('"keyPoints": 3 sampai 6 poin pembahasan & keputusan penting yang dibahas dalam rapat.')
+        schema_lines.append('  "keyPoints": [\n    "Poin penting 1",\n    "Poin penting 2"\n  ],')
+        req_lines.append(
+            '"actionItems": 2 sampai 6 tindak lanjut konkret (termasuk komitmen implisit seperti siapa yang akan kirim data, membuat dashboard/database, menambahkan detail, memverifikasi, atau koordinasi).'
+        )
+        schema_lines.append(
+            '  "actionItems": [\n    {"task": "Tindak lanjut konkret", "pic": "Nama orang atau Tim (mis. Tim Produk / Pak Budi)", "deadline": "Target waktu jika disebut, atau -"}\n  ]'
+        )
+
+        numbered_reqs = "\n".join(f"{i}. {line}" for i, line in enumerate(req_lines, start=1))
+        schema_body = "\n".join(schema_lines)
         prompt = f"""Kamu adalah asisten notulen rapat profesional berbahasa Indonesia.
-Analisis transkrip rapat berikut untuk meeting berjudul "{title}".
+{header_line}
 Catatan: transkrip berasal dari speech-to-text otomatis, jadi perbaiki istilah atau nama yang salah ketik berdasarkan konteks kerja.
 
-WAJIB isi keempat bagian berikut secara konkret berdasarkan isi transkrip:
-1. "participants": daftar unik nama peserta atau tim yang disebut/terlibat dalam rapat (mis. "Pak Budi", "Bu Sari", "Tim Produk", "Tim Operasional").
-2. "summary": 3-4 kalimat ringkasan eksekutif dalam Bahasa Indonesia yang rapi dan jelas.
-3. "keyPoints": 3 sampai 6 poin pembahasan & keputusan penting yang dibahas dalam rapat.
-4. "actionItems": 2 sampai 6 tindak lanjut konkret (termasuk komitmen implisit seperti siapa yang akan kirim data, membuat dashboard/database, menambahkan detail, memverifikasi, atau koordinasi).
+WAJIB isi semua bagian berikut secara konkret berdasarkan isi transkrip:
+{numbered_reqs}
 
 Balas HANYA dalam format JSON valid persis seperti ini:
 {{
-  "participants": ["Nama / Tim 1", "Nama / Tim 2"],
-  "summary": "...",
-  "keyPoints": [
-    "Poin penting 1",
-    "Poin penting 2"
-  ],
-  "actionItems": [
-    {{"task": "Tindak lanjut konkret", "pic": "Nama orang atau Tim (mis. Tim Produk / Pak Budi)", "deadline": "Target waktu jika disebut, atau -"}}
-  ]
+{schema_body}
 }}
 
 Transkrip Rapat:
@@ -692,14 +920,9 @@ Transkrip Rapat:
             m = re.search(r"\{.*\}", text, re.S)
             parsed = json.loads(m.group(0)) if m else {"summary": text, "keyPoints": [], "actionItems": []}
 
-        participants = []
-        seen_p = set()
-        for p in parsed.get("participants") or []:
-            ps = str(p).strip()
-            if ps and ps.lower() not in seen_p:
-                seen_p.add(ps.lower())
-                participants.append(ps)
+        participants = _parse_participants(parsed.get("participants")) if extract_participants else []
 
+        ai_title = str(parsed.get("title") or "").strip().strip('"\' ')[:80] if auto_title else ""
         summary = str(parsed.get("summary") or "").strip()
         key_points = [str(x).strip() for x in (parsed.get("keyPoints") or []) if str(x).strip()]
         action_items = []
@@ -717,6 +940,7 @@ Transkrip Rapat:
 
         return {
             "model": model,
+            "title": ai_title,
             "participants": participants,
             "summary": summary or "Ringkasan berhasil dibuat.",
             "keyPoints": key_points,
@@ -731,6 +955,8 @@ Transkrip Rapat:
         mode: str,
         duration_sec: int,
         now: datetime.datetime,
+        auto_title: bool = False,
+        participants: list[str] | None = None,
     ):
         with self._lock:
             self._state = "transcribing"
@@ -740,62 +966,63 @@ Transkrip Rapat:
 
         with self._lock:
             self._state = "summarizing"
-            self._status_msg = "Membuat Summary & Action Items dengan Ollama AI..."
+            self._status_msg = (
+                "Membuat Judul, Summary & Action Items dengan Ollama AI..."
+                if auto_title
+                else "Membuat Summary & Action Items dengan Ollama AI..."
+            )
+
+        manual_participants = _parse_participants(participants)
+        extract_participants = mode != "offline" and not manual_participants
 
         try:
-            ai = self._summarize_with_ollama(title, transcript)
+            ai = self._summarize_with_ollama(
+                title,
+                transcript,
+                auto_title=auto_title,
+                extract_participants=extract_participants,
+            )
         except Exception as e:
             ai = {
                 "model": "offline",
+                "title": "",
+                "participants": [],
                 "summary": f"Transkrip selesai, namun Ollama gagal dihubungi ({e}). Pastikan Ollama berjalan.",
                 "keyPoints": [],
                 "actionItems": [],
             }
 
-        participants_str = ", ".join(ai.get("participants") or []) or "-"
-        md_lines = [
-            f"# {title}",
-            f"- **Tanggal**: {now.strftime('%d %B %Y, %H:%M WIB')}",
-            f"- **Peserta**: {participants_str}",
-            f"- **Mode**: {'Zoom / GMeet (Mic + Speaker)' if mode == 'online' else 'Meeting Offline (Mic)'}",
-            f"- **Durasi**: {_format_ts(duration_sec)}",
-            f"- **AI Model**: Whisper Local + Ollama `{ai.get('model', 'qwen2.5')}`",
-            "",
-            "## Ringkasan (Summary)",
-            ai.get("summary", ""),
-            "",
-            "## Poin Penting & Keputusan",
-        ]
-        if ai.get("keyPoints"):
-            for kp in ai["keyPoints"]:
-                md_lines.append(f"- {kp}")
-        else:
-            md_lines.append("- *(Tidak ada poin khusus)*")
-
-        md_lines.extend(["", "## Take Action (Action Items)"])
-        if ai.get("actionItems"):
-            for item in ai["actionItems"]:
-                pic = f" — **PIC**: {item['pic']}" if item.get("pic") and item["pic"] != "-" else ""
-                dl = f" *(Target: {item['deadline']})*" if item.get("deadline") and item["deadline"] != "-" else ""
-                md_lines.append(f"- [ ] {item['task']}{pic}{dl}")
-        else:
-            md_lines.append("- *(Belum ada action item spesifik)*")
-
-        md_lines.extend(["", "## Transkrip Lengkap", "```text", transcript or "(Kosong)", "```", ""])
-
         year_dir = self._year_dir(now.year)
-        md_path = year_dir / f"{meeting_id}.md"
-        md_path.write_text("\n".join(md_lines), encoding="utf-8")
+        if auto_title:
+            fallback_label = "Meeting Offline" if mode == "offline" else "Meeting"
+            final_title = (ai.get("title") or "").strip() or f"{fallback_label} {now.strftime('%d %b %H:%M')}"
+            new_meeting_id = self._unique_meeting_id(year_dir, now.strftime("%Y-%m-%d_%H%M"), final_title)
+            if new_meeting_id != meeting_id:
+                new_wav_path = self._year_audio_dir(now.year) / f"{new_meeting_id}.wav"
+                try:
+                    if wav_path.exists():
+                        wav_path.rename(new_wav_path)
+                        wav_path = new_wav_path
+                    meeting_id = new_meeting_id
+                except Exception:
+                    pass
+            with self._lock:
+                self._title = final_title
+        else:
+            final_title = title or f"Meeting {now.strftime('%d %b %H:%M')}"
 
+        final_participants = manual_participants if (mode == "offline" or manual_participants) else ai.get("participants", [])
+
+        md_path = year_dir / f"{meeting_id}.md"
         record = {
             "id": meeting_id,
-            "title": title,
+            "title": final_title,
             "date": now.strftime("%Y-%m-%d"),
             "time": now.strftime("%H:%M"),
             "mode": mode,
             "duration": duration_sec,
             "model": ai.get("model", "qwen2.5"),
-            "participants": ai.get("participants", []),
+            "participants": final_participants,
             "summary": ai.get("summary", ""),
             "keyPoints": ai.get("keyPoints", []),
             "actionItems": ai.get("actionItems", []),
@@ -803,6 +1030,8 @@ Transkrip Rapat:
             "mdFile": str(md_path),
             "audioFile": str(wav_path),
         }
+        md_path.write_text(self._render_markdown(record), encoding="utf-8")
+
         try:
             docx_path = self.save_docx_mom(record)
             record["docxFile"] = str(docx_path)

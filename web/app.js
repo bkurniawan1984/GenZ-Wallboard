@@ -1938,6 +1938,83 @@
   let selectedMeetId = null;
   let lastSeenMeetState = 'idle';
   let meetPollTimer = null;
+  let meetTitleAutoFilled = false;
+
+  function parseHHMM(str) {
+    if (!str || typeof str !== 'string') return null;
+    const m = str.trim().match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    const hh = parseInt(m[1], 10);
+    const mm = parseInt(m[2], 10);
+    if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+    return hh * 60 + mm;
+  }
+
+  function getSuggestedOnlineMeetingTitle() {
+    const now = new Date();
+    const todayKey = dateKey(now);
+    const nowMin = now.getHours() * 60 + now.getMinutes();
+    const allEvs = [
+      ...(gcalEventsByDate[todayKey] || []),
+      ...(state.events[todayKey] || []),
+    ].filter((e) => e && !e.allDay && !e.isHoliday && (e.title || '').trim());
+
+    const parsed = allEvs
+      .map((e) => {
+        const startMin = parseHHMM(e.time);
+        if (startMin === null) return null;
+        const parsedEnd = parseHHMM(e.endTime);
+        const endMin = parsedEnd !== null && parsedEnd > startMin ? parsedEnd : startMin + 60;
+        return { ev: e, startMin, endMin, hasLink: Boolean((e.meetLink || '').trim()) };
+      })
+      .filter(Boolean);
+
+    if (parsed.length === 0) return '';
+
+    // 1. Currently ongoing or starting within 20 min / ended within 15 min
+    const active = parsed
+      .filter((x) => nowMin >= x.startMin - 20 && nowMin <= x.endMin + 15)
+      .sort((a, b) => Number(b.hasLink) - Number(a.hasLink) || Math.abs(a.startMin - nowMin) - Math.abs(b.startMin - nowMin));
+    if (active.length > 0) return active[0].ev.title.trim();
+
+    // 2. Nearest upcoming meeting today
+    const upcoming = parsed
+      .filter((x) => x.startMin > nowMin)
+      .sort((a, b) => a.startMin - b.startMin || Number(b.hasLink) - Number(a.hasLink));
+    if (upcoming.length > 0) return upcoming[0].ev.title.trim();
+
+    return '';
+  }
+
+  function syncMeetTitleForMode() {
+    const titleInput = document.getElementById('meet-title-input');
+    const partRow = document.getElementById('meet-participants-row');
+    if (partRow) {
+      partRow.classList.toggle('hidden', meetMode !== 'offline');
+    }
+    if (!titleInput) return;
+
+    if (meetMode === 'offline') {
+      titleInput.placeholder = 'Judul otomatis dari rangkuman AI (kosongkan atau isi manual)...';
+      if (meetTitleAutoFilled) {
+        titleInput.value = '';
+        meetTitleAutoFilled = false;
+      }
+      return;
+    }
+
+    titleInput.placeholder = 'Judul Zoom / GMeet (otomatis dari kalender jika ada)...';
+    if (!titleInput.value.trim() || meetTitleAutoFilled) {
+      const suggested = getSuggestedOnlineMeetingTitle();
+      if (suggested) {
+        titleInput.value = suggested;
+        meetTitleAutoFilled = true;
+      } else if (meetTitleAutoFilled) {
+        titleInput.value = '';
+        meetTitleAutoFilled = false;
+      }
+    }
+  }
 
   function fmtDur(sec) {
     const s = Math.max(0, Math.floor(sec || 0));
@@ -2001,7 +2078,7 @@
       });
 
       if (selectedMeetId) {
-        loadMeetingDetail(selectedMeetId);
+        await loadMeetingDetail(selectedMeetId);
       }
     } catch {}
   }
@@ -2016,8 +2093,41 @@
       const m = data.item;
       const actions = m.actionItems || [];
       const points = m.keyPoints || [];
+      const participants = Array.isArray(m.participants) ? m.participants : [];
+      const modeIcon = m.mode === 'offline' ? '🏢' : '💻';
 
       col.innerHTML = `
+        <div class="meet-detail-header">
+          <div class="meet-detail-title-row" id="meet-title-view">
+            <h3 class="meet-detail-title" id="meet-detail-title-text" title="Klik untuk edit judul">${modeIcon} ${escapeHtml(m.title || 'Meeting Notes')}</h3>
+            <button class="chip-toggle" id="meet-edit-title-btn" title="Edit judul meeting secara manual">✏️ Edit Judul</button>
+          </div>
+          <form class="meet-title-edit-form hidden" id="meet-title-edit-form">
+            <input type="text" id="meet-title-edit-input" class="meet-title-input" maxlength="100" value="${escapeHtml(m.title || '')}" placeholder="Masukkan judul meeting..." />
+            <button type="submit" class="primary-pill-btn meet-save-title-btn">Simpan</button>
+            <button type="button" class="ghost-pill-btn meet-cancel-title-btn" id="meet-cancel-title-btn">Batal</button>
+          </form>
+
+          <div class="meet-detail-part-row" id="meet-part-view">
+            <div class="meet-detail-part-text" id="meet-detail-part-text" title="Klik untuk edit peserta">
+              <span class="meet-part-label">👥 Peserta:</span>
+              <span class="meet-part-val">${
+                participants.length
+                  ? escapeHtml(participants.join(', '))
+                  : '<span class="meet-part-empty">Belum diisi (klik untuk isi manual)</span>'
+              }</span>
+            </div>
+            <button class="chip-toggle" id="meet-edit-part-btn" title="Edit daftar peserta meeting">✏️ Edit Peserta</button>
+          </div>
+          <form class="meet-title-edit-form hidden" id="meet-part-edit-form">
+            <input type="text" id="meet-part-edit-input" class="meet-title-input" maxlength="240" value="${escapeHtml(participants.join(', '))}" placeholder="Pisahkan nama peserta dengan koma (mis. Pak Aris, Mas Bayu)..." />
+            <button type="submit" class="primary-pill-btn meet-save-title-btn">Simpan</button>
+            <button type="button" class="ghost-pill-btn meet-cancel-title-btn" id="meet-cancel-part-btn">Batal</button>
+          </form>
+
+          <div class="meet-title-feedback hidden" id="meet-title-feedback"></div>
+        </div>
+
         <div class="meet-section">
           <div class="meet-section-head">
             <span class="micro-tag">RINGKASAN (SUMMARY)</span>
@@ -2097,6 +2207,166 @@
         });
       }
 
+      const titleView = col.querySelector('#meet-title-view');
+      const titleText = col.querySelector('#meet-detail-title-text');
+      const editTitleBtn = col.querySelector('#meet-edit-title-btn');
+      const editForm = col.querySelector('#meet-title-edit-form');
+      const editInput = col.querySelector('#meet-title-edit-input');
+      const cancelEditBtn = col.querySelector('#meet-cancel-title-btn');
+      const feedbackEl = col.querySelector('#meet-title-feedback');
+
+      const openTitleEditor = () => {
+        if (!titleView || !editForm || !editInput) return;
+        titleView.classList.add('hidden');
+        editForm.classList.remove('hidden');
+        if (feedbackEl) feedbackEl.classList.add('hidden');
+        editInput.value = m.title || '';
+        editInput.focus();
+        editInput.select();
+      };
+
+      const closeTitleEditor = () => {
+        if (!titleView || !editForm) return;
+        editForm.classList.add('hidden');
+        titleView.classList.remove('hidden');
+      };
+
+      if (editTitleBtn) editTitleBtn.addEventListener('click', openTitleEditor);
+      if (titleText) titleText.addEventListener('click', openTitleEditor);
+      if (cancelEditBtn) cancelEditBtn.addEventListener('click', closeTitleEditor);
+      if (editInput) {
+        editInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') closeTitleEditor();
+        });
+      }
+      if (editForm) {
+        editForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const newTitle = (editInput.value || '').trim();
+          if (!newTitle) return;
+          const saveBtn = editForm.querySelector('.meet-save-title-btn');
+          if (saveBtn) {
+            saveBtn.disabled = true;
+            saveBtn.textContent = 'Menyimpan...';
+          }
+          try {
+            const resp = await fetch('/api/meeting/rename', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: m.id, title: newTitle }),
+            });
+            const rdata = await resp.json();
+            if (!rdata.ok || !rdata.item) {
+              if (feedbackEl) {
+                feedbackEl.textContent = rdata.error || 'Gagal mengganti judul meeting.';
+                feedbackEl.classList.remove('hidden');
+              }
+              if (saveBtn) {
+                saveBtn.disabled = false;
+                saveBtn.textContent = 'Simpan';
+              }
+              return;
+            }
+            selectedMeetId = rdata.item.id;
+            await loadMeetingList(rdata.item.id);
+            if (rdata.warning) {
+              const fb = document.querySelector('#meet-title-feedback');
+              if (fb) {
+                fb.textContent = rdata.warning;
+                fb.classList.remove('hidden');
+              }
+            }
+          } catch {
+            if (feedbackEl) {
+              feedbackEl.textContent = 'Gagal menghubungi server untuk mengubah judul.';
+              feedbackEl.classList.remove('hidden');
+            }
+            if (saveBtn) {
+              saveBtn.disabled = false;
+              saveBtn.textContent = 'Simpan';
+            }
+          }
+        });
+      }
+
+      const partView = col.querySelector('#meet-part-view');
+      const partText = col.querySelector('#meet-detail-part-text');
+      const editPartBtn = col.querySelector('#meet-edit-part-btn');
+      const partForm = col.querySelector('#meet-part-edit-form');
+      const partInput = col.querySelector('#meet-part-edit-input');
+      const cancelPartBtn = col.querySelector('#meet-cancel-part-btn');
+
+      const openPartEditor = () => {
+        if (!partView || !partForm || !partInput) return;
+        partView.classList.add('hidden');
+        partForm.classList.remove('hidden');
+        if (feedbackEl) feedbackEl.classList.add('hidden');
+        partInput.value = participants.join(', ');
+        partInput.focus();
+        partInput.select();
+      };
+
+      const closePartEditor = () => {
+        if (!partView || !partForm) return;
+        partForm.classList.add('hidden');
+        partView.classList.remove('hidden');
+      };
+
+      if (editPartBtn) editPartBtn.addEventListener('click', openPartEditor);
+      if (partText) partText.addEventListener('click', openPartEditor);
+      if (cancelPartBtn) cancelPartBtn.addEventListener('click', closePartEditor);
+      if (partInput) {
+        partInput.addEventListener('keydown', (e) => {
+          if (e.key === 'Escape') closePartEditor();
+        });
+      }
+      if (partForm) {
+        partForm.addEventListener('submit', async (e) => {
+          e.preventDefault();
+          const saveBtn = partForm.querySelector('.meet-save-title-btn');
+          if (saveBtn) {
+            saveBtn.disabled = true;
+            saveBtn.textContent = 'Menyimpan...';
+          }
+          try {
+            const resp = await fetch('/api/meeting/participants', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ id: m.id, participants: partInput.value || '' }),
+            });
+            const rdata = await resp.json();
+            if (!rdata.ok || !rdata.item) {
+              if (feedbackEl) {
+                feedbackEl.textContent = rdata.error || 'Gagal memperbarui peserta meeting.';
+                feedbackEl.classList.remove('hidden');
+              }
+              if (saveBtn) {
+                saveBtn.disabled = false;
+                saveBtn.textContent = 'Simpan';
+              }
+              return;
+            }
+            await loadMeetingDetail(rdata.item.id);
+            if (rdata.warning) {
+              const fb = document.querySelector('#meet-title-feedback');
+              if (fb) {
+                fb.textContent = rdata.warning;
+                fb.classList.remove('hidden');
+              }
+            }
+          } catch {
+            if (feedbackEl) {
+              feedbackEl.textContent = 'Gagal menghubungi server untuk mengubah peserta.';
+              feedbackEl.classList.remove('hidden');
+            }
+            if (saveBtn) {
+              saveBtn.disabled = false;
+              saveBtn.textContent = 'Simpan';
+            }
+          }
+        });
+      }
+
       const openDocxBtn = col.querySelector('#meet-open-docx-btn');
       if (openDocxBtn) {
         openDocxBtn.addEventListener('click', () => {
@@ -2158,6 +2428,13 @@
       if (meterEl) meterEl.style.width = isRec ? `${Math.round((st.level || 0) * 100)}%` : '0%';
 
       if (lastSeenMeetState !== 'done' && st.state === 'done' && st.lastMeetingId) {
+        const titleInput = document.getElementById('meet-title-input');
+        if (titleInput) {
+          titleInput.value = '';
+          meetTitleAutoFilled = false;
+        }
+        const partInput = document.getElementById('meet-participants-input');
+        if (partInput) partInput.value = '';
         loadMeetingList(st.lastMeetingId);
       }
       lastSeenMeetState = st.state;
@@ -2167,18 +2444,20 @@
   function bindMeetingAI() {
     const panel = document.getElementById('meet-ai-panel');
     const openBtn = document.getElementById('meet-ai-btn');
+    const titleInput = document.getElementById('meet-title-input');
     if (!panel || !openBtn) return;
+
+    if (titleInput) {
+      titleInput.addEventListener('input', () => {
+        meetTitleAutoFilled = false;
+      });
+    }
 
     openBtn.addEventListener('click', () => {
       const willOpen = panel.classList.contains('hidden');
       panel.classList.toggle('hidden');
       if (willOpen) {
-        // Suggest today's Google Calendar meeting title if input is empty
-        const titleInput = document.getElementById('meet-title-input');
-        if (titleInput && !titleInput.value.trim()) {
-          const todayEvs = (gcalEventsByDate[dateKey(new Date())] || []).filter((e) => !e.allDay && !e.isHoliday);
-          if (todayEvs.length > 0) titleInput.value = todayEvs[0].title;
-        }
+        syncMeetTitleForMode();
         loadMeetingList();
         pollMeetingStatus();
       }
@@ -2196,6 +2475,7 @@
       tab.addEventListener('click', () => {
         meetMode = tab.dataset.mode;
         document.querySelectorAll('.meet-mode-tab').forEach((t) => t.classList.toggle('active', t === tab));
+        syncMeetTitleForMode();
       });
     });
 
@@ -2203,11 +2483,14 @@
       if (lastSeenMeetState === 'recording') {
         await fetch('/api/meeting/stop', { method: 'POST' }).catch(() => {});
       } else {
-        const title = (document.getElementById('meet-title-input').value || '').trim();
+        const rawTitle = (titleInput ? titleInput.value : '').trim();
+        const title = meetMode === 'offline' && meetTitleAutoFilled ? '' : rawTitle;
+        const partInput = document.getElementById('meet-participants-input');
+        const participants = meetMode === 'offline' && partInput ? partInput.value.trim() : '';
         await fetch('/api/meeting/start', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title, mode: meetMode }),
+          body: JSON.stringify({ title, mode: meetMode, participants }),
         }).catch(() => {});
       }
       pollMeetingStatus();

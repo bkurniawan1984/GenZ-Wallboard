@@ -2272,6 +2272,16 @@ body.zen-mode #zen-btn {
   gap: 10px;
 }
 
+.meet-participants-row {
+  display: flex;
+  align-items: center;
+}
+
+.meet-participants-row .meet-title-input {
+  height: 32px;
+  font-size: 12px;
+}
+
 .meet-title-input {
   flex: 1;
   height: 36px;
@@ -2429,6 +2439,99 @@ body.zen-mode #zen-btn {
   padding-right: 6px;
   padding-bottom: 6px;
   user-select: text;
+}
+
+.meet-detail-header {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 14px;
+  border-radius: 14px;
+  background: rgba(255, 255, 255, 0.07);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  flex-shrink: 0;
+}
+
+.meet-detail-title-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.meet-detail-title {
+  margin: 0;
+  font-size: 14.5px;
+  font-weight: 700;
+  color: var(--text-main);
+  line-height: 1.35;
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+  word-break: break-word;
+}
+
+.meet-detail-title:hover {
+  color: var(--accent-2);
+}
+
+.meet-title-edit-form {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.meet-save-title-btn,
+.meet-cancel-title-btn {
+  padding: 6px 12px;
+  font-size: 12px;
+  white-space: nowrap;
+}
+
+.meet-title-feedback {
+  font-size: 11.5px;
+  color: #fbbf24;
+}
+
+.meet-detail-part-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 6px;
+  border-top: 1px solid rgba(255, 255, 255, 0.08);
+}
+
+.meet-detail-part-text {
+  display: flex;
+  align-items: baseline;
+  gap: 6px;
+  flex-wrap: wrap;
+  font-size: 12px;
+  color: var(--text-soft);
+  cursor: pointer;
+  flex: 1;
+  min-width: 0;
+}
+
+.meet-detail-part-text:hover .meet-part-val {
+  color: var(--accent-2);
+}
+
+.meet-part-label {
+  font-weight: 700;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.meet-part-val {
+  color: var(--text-main);
+  word-break: break-word;
+}
+
+.meet-part-empty {
+  color: var(--text-muted);
+  font-style: italic;
 }
 
 .meet-section {
