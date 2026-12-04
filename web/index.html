@@ -424,8 +424,8 @@
   <div class="meet-ai-panel hidden" id="meet-ai-panel">
     <div class="popover-header">
       <div>
-        <h4>🎙️ AI Meeting Assistant (Lokal & Privat)</h4>
-        <div class="meet-sub">Whisper AI + Ollama qwen2.5 · Offline / Zoom / GMeet</div>
+        <h4 id="meet-ai-title">🎙️ AI Meeting Assistant</h4>
+        <div class="meet-sub" id="meet-ai-sub">Whisper AI + Ollama Lokal · Offline / Zoom / GMeet</div>
       </div>
       <div class="cal-nav">
         <button class="ghost-pill-btn" id="meet-open-folder-btn" title="Buka folder hasil notulen .md">📁 Notulen</button>
@@ -445,6 +445,61 @@
 
       <div class="meet-participants-row hidden" id="meet-participants-row">
         <input type="text" id="meet-participants-input" class="meet-title-input" placeholder="Peserta meeting offline (opsional, pisah koma, mis. Pak Aris, Mas Bayu)..." maxlength="240" />
+      </div>
+
+      <div class="meet-ai-engine-row">
+        <div class="meet-ai-engine-left">
+          <span class="meet-ai-label">AI MoM:</span>
+          <div class="meet-provider-tabs" role="group" aria-label="Pilih AI Engine MoM">
+            <button type="button" class="meet-provider-tab active" data-provider="ollama" title="Gunakan Ollama AI lokal di laptop">🖥️ Ollama Lokal</button>
+            <button type="button" class="meet-provider-tab" data-provider="gemini" title="Gunakan Gemini API via internet (Google AI Studio)">✨ Gemini API</button>
+          </div>
+          <span class="meet-ai-badge" id="meet-ai-active-badge">Auto</span>
+        </div>
+        <button type="button" class="chip-toggle" id="meet-ai-config-btn" title="Atur model Ollama atau Gemini API Key">⚙️ Atur AI</button>
+      </div>
+
+      <div class="meet-ai-config-drawer hidden" id="meet-ai-config-drawer">
+        <div class="meet-ai-cfg-group" id="meet-cfg-ollama">
+          <label class="meet-cfg-label" for="meet-ollama-model-select">Model Ollama Lokal</label>
+          <div class="meet-cfg-inline">
+            <select id="meet-ollama-model-select" class="meet-select">
+              <option value="">Auto (Terbaik yang tersedia)</option>
+            </select>
+            <button type="button" class="chip-toggle" id="meet-ollama-refresh-btn" title="Muat ulang daftar model Ollama lokal">↻ Cek Ollama</button>
+          </div>
+          <div class="meet-cfg-status" id="meet-ollama-status">Klik Cek Ollama untuk melihat model lokal yang terpasang.</div>
+        </div>
+
+        <div class="meet-ai-cfg-group hidden" id="meet-cfg-gemini">
+          <div class="meet-cfg-row-2">
+            <div class="meet-cfg-field">
+              <label class="meet-cfg-label" for="meet-gemini-key-input">Gemini API Key</label>
+              <div class="meet-cfg-inline">
+                <input type="password" id="meet-gemini-key-input" class="meet-title-input meet-key-input" placeholder="Tempel API Key dari aistudio.google.com..." autocomplete="off" />
+                <button type="button" class="icon-mini-btn" id="meet-gemini-eye-btn" title="Tampilkan / Sembunyikan API Key">👁️</button>
+              </div>
+            </div>
+            <div class="meet-cfg-field">
+              <label class="meet-cfg-label" for="meet-gemini-model-select">Model Gemini</label>
+              <div class="meet-cfg-inline">
+                <select id="meet-gemini-model-select" class="meet-select">
+                  <option value="gemini-2.5-flash">gemini-2.5-flash</option>
+                  <option value="gemini-2.5-pro">gemini-2.5-pro</option>
+                  <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite</option>
+                  <option value="gemini-3-flash">gemini-3-flash</option>
+                </select>
+                <button type="button" class="chip-toggle" id="meet-gemini-refresh-btn" title="Cek API Key & muat daftar model Gemini tersedia">↻ Muat Model</button>
+              </div>
+            </div>
+          </div>
+          <div class="meet-cfg-footer">
+            <div class="meet-cfg-status" id="meet-gemini-status">
+              Ambil API Key di <a href="#" id="meet-aistudio-link">aistudio.google.com</a> lalu klik Simpan.
+            </div>
+            <button type="button" class="primary-pill-btn meet-cfg-save-btn" id="meet-gemini-save-btn">Simpan</button>
+          </div>
+        </div>
       </div>
 
       <div class="meet-rec-controls">

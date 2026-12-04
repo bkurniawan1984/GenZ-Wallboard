@@ -113,6 +113,10 @@ DEFAULT_STATE = {
     "events": {},
     "gcalUrls": [],
     "meetingNotify": True,
+    "meetingAiProvider": "ollama",
+    "meetingOllamaModel": "",
+    "meetingGeminiApiKey": "",
+    "meetingGeminiModel": "gemini-2.5-flash",
     "wallpaperIndex": 0,
 }
 
@@ -147,6 +151,18 @@ def save_json(path: Path, data: dict) -> None:
     with tmp.open("w", encoding="utf-8") as f:
         json.dump(data, f, ensure_ascii=False, indent=2)
     os.replace(tmp, path)
+
+
+def sync_meeting_ai_from_state(state: dict) -> dict:
+    return MEETING_AI.configure_ai(
+        provider=state.get("meetingAiProvider", "ollama"),
+        ollama_model=state.get("meetingOllamaModel", ""),
+        gemini_api_key=state.get("meetingGeminiApiKey", ""),
+        gemini_model=state.get("meetingGeminiModel", "gemini-2.5-flash"),
+    )
+
+
+sync_meeting_ai_from_state(load_json(STATE_FILE, DEFAULT_STATE))
 
 
 def get_monitors():
@@ -663,6 +679,13 @@ class WallboardHTTPHandler(http.server.BaseHTTPRequestHandler):
         if route == "/api/meeting/status":
             return self._send_json(MEETING_AI.get_status())
 
+        if route == "/api/meeting/models":
+            qs = urllib.parse.parse_qs(parsed.query)
+            provider = qs.get("provider", ["ollama"])[0]
+            if provider == "gemini":
+                return self._send_json(MEETING_AI.list_gemini_models())
+            return self._send_json(MEETING_AI.list_ollama_models())
+
         if route == "/api/meeting/list":
             return self._send_json({"ok": True, "items": MEETING_AI.list_meetings()})
 
@@ -704,6 +727,7 @@ class WallboardHTTPHandler(http.server.BaseHTTPRequestHandler):
                     current = load_json(STATE_FILE, DEFAULT_STATE)
                     current.update(incoming)
                     save_json(STATE_FILE, current)
+                sync_meeting_ai_from_state(current)
                 return self._send_json({"ok": True})
             except Exception as e:
                 return self._send_json({"ok": False, "error": str(e)}, status=400)
@@ -787,7 +811,63 @@ class WallboardHTTPHandler(http.server.BaseHTTPRequestHandler):
                 title = str(payload.get("title") or "")
                 mode = str(payload.get("mode") or "online")
                 participants = payload.get("participants")
-                return self._send_json(MEETING_AI.start_recording(title=title, mode=mode, participants=participants))
+                ai_provider = payload.get("aiProvider")
+                ai_model = payload.get("aiModel")
+                gemini_api_key = payload.get("geminiApiKey")
+                return self._send_json(
+                    MEETING_AI.start_recording(
+                        title=title,
+                        mode=mode,
+                        participants=participants,
+                        ai_provider=ai_provider,
+                        ai_model=ai_model,
+                        gemini_api_key=gemini_api_key,
+                    )
+                )
+            except Exception as e:
+                return self._send_json({"ok": False, "error": str(e)}, status=400)
+
+        if route == "/api/meeting/config":
+            try:
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                with STATE_LOCK:
+                    current = load_json(STATE_FILE, DEFAULT_STATE)
+                    if "aiProvider" in payload:
+                        current["meetingAiProvider"] = "gemini" if payload["aiProvider"] == "gemini" else "ollama"
+                    if "ollamaModel" in payload:
+                        current["meetingOllamaModel"] = str(payload["ollamaModel"] or "").strip()
+                    if "geminiApiKey" in payload:
+                        current["meetingGeminiApiKey"] = str(payload["geminiApiKey"] or "").strip()
+                    if "geminiModel" in payload:
+                        current["meetingGeminiModel"] = str(payload["geminiModel"] or "gemini-2.5-flash").strip()
+                    save_json(STATE_FILE, current)
+                status = sync_meeting_ai_from_state(current)
+                return self._send_json({"ok": True, "status": status})
+            except Exception as e:
+                return self._send_json({"ok": False, "error": str(e)}, status=400)
+
+        if route == "/api/meeting/models":
+            try:
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                provider = str(payload.get("provider") or "ollama").strip().lower()
+                if provider == "gemini":
+                    api_key = str(payload.get("geminiApiKey") or "")
+                    return self._send_json(MEETING_AI.list_gemini_models(api_key=api_key))
+                return self._send_json(MEETING_AI.list_ollama_models())
+            except Exception as e:
+                return self._send_json({"ok": False, "models": [], "error": str(e)}, status=400)
+
+        if route == "/api/meeting/regenerate":
+            try:
+                payload = json.loads(body.decode("utf-8")) if body else {}
+                mid = str(payload.get("id") or "")
+                res = MEETING_AI.regenerate_mom(
+                    mid,
+                    ai_provider=payload.get("aiProvider"),
+                    ai_model=payload.get("aiModel"),
+                    gemini_api_key=payload.get("geminiApiKey"),
+                )
+                return self._send_json(res, status=200 if res.get("ok") else 400)
             except Exception as e:
                 return self._send_json({"ok": False, "error": str(e)}, status=400)
 

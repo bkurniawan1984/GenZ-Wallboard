@@ -4,6 +4,8 @@ import os
 import re
 import threading
 import time
+import urllib.error
+import urllib.parse
 import urllib.request
 import wave
 from pathlib import Path
@@ -17,6 +19,45 @@ except Exception:
 
 
 TARGET_SR = 16000
+DEFAULT_GEMINI_MODEL = "gemini-2.5-flash"
+RECOMMENDED_GEMINI_MODELS = [
+    "gemini-2.5-flash",
+    "gemini-2.5-pro",
+    "gemini-2.5-flash-lite",
+    "gemini-3-flash",
+]
+
+
+def _read_env_gemini_key(base_dir: Path) -> str:
+    env_key = (os.environ.get("GEMINI_API_KEY") or "").strip()
+    if env_key:
+        return env_key
+    env_file = base_dir / ".env"
+    if env_file.exists():
+        try:
+            for line in env_file.read_text(encoding="utf-8").splitlines():
+                s = line.strip()
+                if not s or s.startswith("#") or "=" not in s:
+                    continue
+                k, v = s.split("=", 1)
+                if k.strip() == "GEMINI_API_KEY":
+                    return v.strip().strip("\"'")
+        except Exception:
+            pass
+    return ""
+
+
+def _parse_http_error(err: urllib.error.HTTPError) -> str:
+    try:
+        raw = err.read().decode("utf-8", errors="replace")
+        data = json.loads(raw)
+        if isinstance(data, dict) and isinstance(data.get("error"), dict):
+            msg = data["error"].get("message") or data["error"].get("status")
+            if msg:
+                return f"HTTP {err.code}: {msg}"
+        return f"HTTP {err.code}: {raw[:220]}"
+    except Exception:
+        return f"HTTP {err.code}: {err.reason}"
 
 
 def _slugify(text: str) -> str:
@@ -96,6 +137,37 @@ class MeetingAIAssistant:
         self._whisper_model = None
         self._active_devices = {}
 
+        # AI Summarizer settings (local Ollama vs Gemini Web API)
+        self._ai_provider = "ollama"
+        self._ollama_model = ""
+        self._gemini_api_key = ""
+        self._gemini_model = DEFAULT_GEMINI_MODEL
+
+    def configure_ai(
+        self,
+        provider: str | None = None,
+        ollama_model: str | None = None,
+        gemini_api_key: str | None = None,
+        gemini_model: str | None = None,
+    ) -> dict:
+        with self._lock:
+            if provider is not None:
+                p = str(provider).strip().lower()
+                self._ai_provider = "gemini" if p == "gemini" else "ollama"
+            if ollama_model is not None:
+                self._ollama_model = str(ollama_model).strip()
+            if gemini_api_key is not None:
+                self._gemini_api_key = str(gemini_api_key).strip()
+            if gemini_model is not None:
+                gm = str(gemini_model).strip()
+                if gm.startswith("models/"):
+                    gm = gm[len("models/") :]
+                self._gemini_model = gm or DEFAULT_GEMINI_MODEL
+        return self.get_status()
+
+    def _effective_gemini_key(self, override: str = "") -> str:
+        return (override or "").strip() or self._gemini_api_key.strip() or _read_env_gemini_key(self.base_dir)
+
     def get_status(self) -> dict:
         with self._lock:
             elapsed = int(time.time() - self._started_at) if self._state == "recording" and self._started_at else 0
@@ -110,6 +182,10 @@ class MeetingAIAssistant:
                 "lastMeetingId": self._last_meeting_id,
                 "devices": dict(self._active_devices),
                 "audioReady": pyaudio is not None,
+                "aiProvider": self._ai_provider,
+                "ollamaModel": self._ollama_model,
+                "geminiModel": self._gemini_model,
+                "geminiConfigured": bool(self._effective_gemini_key()),
             }
 
     def _year_dir(self, year: str | int) -> Path:
@@ -169,6 +245,11 @@ class MeetingAIAssistant:
                         "duration": data.get("duration", 0),
                         "summary": data.get("summary", ""),
                         "actionCount": len(data.get("actionItems", [])),
+                        "aiProvider": data.get(
+                            "aiProvider",
+                            "gemini" if str(data.get("model", "")).lower().startswith("gemini") else "ollama",
+                        ),
+                        "model": data.get("model", ""),
                         "mdFile": data.get("mdFile", ""),
                         "docxFile": data.get("docxFile", ""),
                     }
@@ -210,13 +291,22 @@ class MeetingAIAssistant:
         mode = record.get("mode", "online")
         duration_sec = int(record.get("duration") or 0)
         participants_str = ", ".join(record.get("participants") or []) or "-"
+        model_name = record.get("model", "qwen2.5")
+        ai_provider = record.get("aiProvider") or (
+            "gemini" if str(model_name).lower().startswith("gemini") else "ollama"
+        )
+        ai_label = (
+            f"Whisper Local + Gemini Web API (`{model_name}`)"
+            if ai_provider == "gemini"
+            else f"Whisper Local + Ollama Lokal (`{model_name}`)"
+        )
         md_lines = [
             f"# {title}",
             f"- **Tanggal**: {date_disp}",
             f"- **Peserta**: {participants_str}",
             f"- **Mode**: {'Zoom / GMeet (Mic + Speaker)' if mode == 'online' else 'Meeting Offline (Mic)'}",
             f"- **Durasi**: {_format_ts(duration_sec)}",
-            f"- **AI Model**: Whisper Local + Ollama `{record.get('model', 'qwen2.5')}`",
+            f"- **AI Model**: {ai_label}",
             "",
             "## Ringkasan (Summary)",
             record.get("summary", ""),
@@ -449,11 +539,21 @@ class MeetingAIAssistant:
         )
         participants_list = record.get("participants") or []
         participants_str = ", ".join(str(p) for p in participants_list if str(p).strip()) or "-"
+        model_name = str(record.get("model") or "qwen2.5")
+        ai_provider = record.get("aiProvider") or (
+            "gemini" if model_name.lower().startswith("gemini") else "ollama"
+        )
+        ai_engine_str = (
+            f"Gemini Web API ({model_name})"
+            if ai_provider == "gemini"
+            else f"Ollama Lokal ({model_name})"
+        )
         meta_rows = [
             ("Tanggal & Waktu", f"{record.get('date', '')}, {record.get('time', '')} WIB"),
             ("Peserta Meeting", participants_str),
             ("Mode Rekaman", mode_label),
             ("Durasi Meeting", _format_ts(int(record.get("duration") or 0))),
+            ("AI Engine", ai_engine_str),
             ("Take Action", f"{len(record.get('actionItems') or [])} item tindak lanjut"),
         ]
         meta_tbl = doc.add_table(rows=len(meta_rows), cols=2)
@@ -567,7 +667,15 @@ class MeetingAIAssistant:
             return None
         return self.save_docx_mom(rec)
 
-    def start_recording(self, title: str = "", mode: str = "online", participants=None) -> dict:
+    def start_recording(
+        self,
+        title: str = "",
+        mode: str = "online",
+        participants=None,
+        ai_provider: str | None = None,
+        ai_model: str | None = None,
+        gemini_api_key: str | None = None,
+    ) -> dict:
         if pyaudio is None:
             return {"ok": False, "error": "Paket pyaudiowpatch belum terpasang."}
 
@@ -593,7 +701,17 @@ class MeetingAIAssistant:
             )
             self._stop_event.clear()
 
-        self._rec_thread = threading.Thread(target=self._record_worker, daemon=True)
+            prov = (ai_provider or self._ai_provider or "ollama").strip().lower()
+            eff_provider = "gemini" if prov == "gemini" else "ollama"
+            eff_ollama_model = (ai_model if eff_provider == "ollama" and ai_model else self._ollama_model).strip()
+            eff_gemini_model = (ai_model if eff_provider == "gemini" and ai_model else self._gemini_model).strip()
+            eff_gemini_key = self._effective_gemini_key(gemini_api_key or "")
+
+        self._rec_thread = threading.Thread(
+            target=self._record_worker,
+            args=(eff_provider, eff_ollama_model, eff_gemini_key, eff_gemini_model),
+            daemon=True,
+        )
         self._rec_thread.start()
         return {"ok": True, "status": self.get_status()}
 
@@ -605,7 +723,13 @@ class MeetingAIAssistant:
         self._stop_event.set()
         return {"ok": True, "status": self.get_status()}
 
-    def _record_worker(self):
+    def _record_worker(
+        self,
+        ai_provider: str = "ollama",
+        ollama_model: str = "",
+        gemini_api_key: str = "",
+        gemini_model: str = DEFAULT_GEMINI_MODEL,
+    ):
         pa = None
         mic_stream = None
         sys_stream = None
@@ -745,7 +869,7 @@ class MeetingAIAssistant:
                 wf.setframerate(TARGET_SR)
                 wf.writeframes(pcm16.tobytes())
 
-            # Process pipeline: Whisper -> Ollama -> Save Markdown + JSON
+            # Process pipeline: Whisper -> AI (Ollama / Gemini) -> Save Markdown + Word + JSON
             self._process_audio_file(
                 wav_path,
                 meeting_id,
@@ -755,6 +879,10 @@ class MeetingAIAssistant:
                 now,
                 auto_title=self._auto_title,
                 participants=list(self._participants),
+                ai_provider=ai_provider,
+                ollama_model=ollama_model,
+                gemini_api_key=gemini_api_key,
+                gemini_model=gemini_model,
             )
 
         except Exception as e:
@@ -817,11 +945,17 @@ class MeetingAIAssistant:
                         self._status_msg = f"Transkripsi Whisper AI: {_format_ts(seg.end)} / {total_lbl}..."
         return "\n".join(lines)
 
-    def _pick_ollama_model(self) -> str:
+    def _pick_ollama_model(self, preferred_model: str = "") -> str:
+        pref_override = (preferred_model or self._ollama_model or "").strip()
         try:
             with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=4) as r:
                 tags = json.loads(r.read().decode("utf-8"))
-            names = [m.get("name", "") for m in tags.get("models", [])]
+            names = [m.get("name", "") for m in tags.get("models", []) if m.get("name")]
+            if pref_override:
+                for n in names:
+                    if n == pref_override or n.startswith(pref_override):
+                        return n
+                return pref_override
             for pref in ("qwen2.5:latest", "qwen2.5", "llama3:latest", "gemma:latest", "qwen2.5:1.5b"):
                 for n in names:
                     if n == pref or n.startswith(pref):
@@ -829,27 +963,65 @@ class MeetingAIAssistant:
             if names:
                 return names[0]
         except Exception:
-            pass
+            if pref_override:
+                return pref_override
         return "qwen2.5:latest"
 
-    def _summarize_with_ollama(
+    def list_ollama_models(self) -> dict:
+        try:
+            with urllib.request.urlopen("http://127.0.0.1:11434/api/tags", timeout=4) as r:
+                tags = json.loads(r.read().decode("utf-8"))
+            names = [m.get("name", "") for m in tags.get("models", []) if m.get("name")]
+            return {"ok": True, "models": names, "selected": self._ollama_model}
+        except Exception as e:
+            return {"ok": False, "models": [], "error": f"Ollama lokal tidak aktif: {e}"}
+
+    def list_gemini_models(self, api_key: str = "") -> dict:
+        key = self._effective_gemini_key(api_key)
+        if not key:
+            return {
+                "ok": False,
+                "models": list(RECOMMENDED_GEMINI_MODELS),
+                "error": "Gemini API Key belum diisi.",
+            }
+        try:
+            req = urllib.request.Request(
+                "https://generativelanguage.googleapis.com/v1beta/models?pageSize=100",
+                headers={"x-goog-api-key": key},
+                method="GET",
+            )
+            with urllib.request.urlopen(req, timeout=10) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            models = []
+            for m in data.get("models", []):
+                methods = m.get("supportedGenerationMethods") or []
+                if "generateContent" not in methods:
+                    continue
+                raw_name = str(m.get("name") or "")
+                mid = raw_name[len("models/") :] if raw_name.startswith("models/") else raw_name
+                low = mid.lower()
+                if "gemini" not in low:
+                    continue
+                if any(skip in low for skip in ("embedding", "tts", "image", "robotics", "computer-use", "customtools")):
+                    continue
+                models.append(mid)
+            if not models:
+                models = list(RECOMMENDED_GEMINI_MODELS)
+            return {"ok": True, "models": models, "selected": self._gemini_model}
+        except urllib.error.HTTPError as e:
+            return {"ok": False, "models": list(RECOMMENDED_GEMINI_MODELS), "error": _parse_http_error(e)}
+        except Exception as e:
+            return {"ok": False, "models": list(RECOMMENDED_GEMINI_MODELS), "error": str(e)}
+
+    def _build_mom_prompt(
         self,
         title: str,
         transcript: str,
         auto_title: bool = False,
         extract_participants: bool = True,
-    ) -> dict:
-        if not transcript.strip():
-            return {
-                "title": "",
-                "participants": [],
-                "summary": "Tidak ada percakapan suara yang terdeteksi pada rekaman ini.",
-                "keyPoints": [],
-                "actionItems": [],
-            }
-
-        model = self._pick_ollama_model()
-        clipped = transcript[:9500]
+        max_chars: int = 9500,
+    ) -> str:
+        clipped = transcript[:max_chars]
         header_line = (
             "Analisis transkrip rapat berikut."
             if auto_title
@@ -880,7 +1052,7 @@ class MeetingAIAssistant:
 
         numbered_reqs = "\n".join(f"{i}. {line}" for i, line in enumerate(req_lines, start=1))
         schema_body = "\n".join(schema_lines)
-        prompt = f"""Kamu adalah asisten notulen rapat profesional berbahasa Indonesia.
+        return f"""Kamu adalah asisten notulen rapat profesional berbahasa Indonesia.
 {header_line}
 Catatan: transkrip berasal dari speech-to-text otomatis, jadi perbaiki istilah atau nama yang salah ketik berdasarkan konteks kerja.
 
@@ -895,6 +1067,71 @@ Balas HANYA dalam format JSON valid persis seperti ini:
 Transkrip Rapat:
 {clipped}
 """
+
+    def _parse_mom_json(
+        self,
+        text: str,
+        provider: str,
+        model: str,
+        auto_title: bool = False,
+        extract_participants: bool = True,
+    ) -> dict:
+        clean_text = (text or "").strip()
+        if clean_text.startswith("```"):
+            clean_text = re.sub(r"^```(?:json)?\s*", "", clean_text)
+            clean_text = re.sub(r"\s*```$", "", clean_text).strip()
+        try:
+            parsed = json.loads(clean_text)
+        except Exception:
+            m = re.search(r"\{.*\}", clean_text, re.S)
+            parsed = json.loads(m.group(0)) if m else {"summary": clean_text, "keyPoints": [], "actionItems": []}
+
+        if not isinstance(parsed, dict):
+            parsed = {"summary": clean_text, "keyPoints": [], "actionItems": []}
+
+        participants = _parse_participants(parsed.get("participants")) if extract_participants else []
+        ai_title = str(parsed.get("title") or "").strip().strip('"\' ')[:80] if auto_title else ""
+        summary = str(parsed.get("summary") or "").strip()
+        key_points = [str(x).strip() for x in (parsed.get("keyPoints") or []) if str(x).strip()]
+        action_items = []
+        for a in parsed.get("actionItems") or []:
+            if isinstance(a, dict) and a.get("task"):
+                action_items.append(
+                    {
+                        "task": str(a.get("task", "")).strip(),
+                        "pic": str(a.get("pic", "-") or "-").strip(),
+                        "deadline": str(a.get("deadline", "-") or "-").strip(),
+                    }
+                )
+            elif isinstance(a, str) and a.strip():
+                action_items.append({"task": a.strip(), "pic": "-", "deadline": "-"})
+
+        return {
+            "aiProvider": provider,
+            "model": model,
+            "title": ai_title,
+            "participants": participants,
+            "summary": summary or "Ringkasan berhasil dibuat.",
+            "keyPoints": key_points,
+            "actionItems": action_items,
+        }
+
+    def _summarize_with_ollama(
+        self,
+        title: str,
+        transcript: str,
+        auto_title: bool = False,
+        extract_participants: bool = True,
+        model_override: str = "",
+    ) -> dict:
+        model = self._pick_ollama_model(model_override)
+        prompt = self._build_mom_prompt(
+            title,
+            transcript,
+            auto_title=auto_title,
+            extract_participants=extract_participants,
+            max_chars=9500,
+        )
         req_body = json.dumps(
             {
                 "model": model,
@@ -914,38 +1151,205 @@ Transkrip Rapat:
         with urllib.request.urlopen(req, timeout=240) as resp:
             raw = json.loads(resp.read().decode("utf-8"))
         text = (raw.get("response") or "").strip()
+        return self._parse_mom_json(
+            text,
+            provider="ollama",
+            model=model,
+            auto_title=auto_title,
+            extract_participants=extract_participants,
+        )
+
+    def _summarize_with_gemini(
+        self,
+        title: str,
+        transcript: str,
+        auto_title: bool = False,
+        extract_participants: bool = True,
+        api_key_override: str = "",
+        model_override: str = "",
+    ) -> dict:
+        api_key = self._effective_gemini_key(api_key_override)
+        if not api_key:
+            raise RuntimeError("Gemini API Key belum diisi. Masukkan API Key di panel Meet AI.")
+
+        model = (model_override or self._gemini_model or DEFAULT_GEMINI_MODEL).strip()
+        if model.startswith("models/"):
+            model = model[len("models/") :]
+
+        prompt = self._build_mom_prompt(
+            title,
+            transcript,
+            auto_title=auto_title,
+            extract_participants=extract_participants,
+            max_chars=120000,
+        )
+        req_body = json.dumps(
+            {
+                "contents": [{"role": "user", "parts": [{"text": prompt}]}],
+                "generationConfig": {
+                    "temperature": 0.2,
+                    "responseMimeType": "application/json",
+                },
+            }
+        ).encode("utf-8")
+
+        safe_model = urllib.parse.quote(model, safe="")
+        url = f"https://generativelanguage.googleapis.com/v1beta/models/{safe_model}:generateContent"
+        req = urllib.request.Request(
+            url,
+            data=req_body,
+            headers={
+                "Content-Type": "application/json",
+                "x-goog-api-key": api_key,
+            },
+            method="POST",
+        )
         try:
-            parsed = json.loads(text)
-        except Exception:
-            m = re.search(r"\{.*\}", text, re.S)
-            parsed = json.loads(m.group(0)) if m else {"summary": text, "keyPoints": [], "actionItems": []}
+            with urllib.request.urlopen(req, timeout=120) as resp:
+                raw = json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as e:
+            raise RuntimeError(_parse_http_error(e)) from e
 
-        participants = _parse_participants(parsed.get("participants")) if extract_participants else []
+        candidates = raw.get("candidates") or []
+        if not candidates:
+            block_reason = (raw.get("promptFeedback") or {}).get("blockReason") or "Tidak ada respons dari Gemini."
+            raise RuntimeError(f"Gemini tidak mengembalikan hasil ({block_reason}).")
 
-        ai_title = str(parsed.get("title") or "").strip().strip('"\' ')[:80] if auto_title else ""
-        summary = str(parsed.get("summary") or "").strip()
-        key_points = [str(x).strip() for x in (parsed.get("keyPoints") or []) if str(x).strip()]
-        action_items = []
-        for a in parsed.get("actionItems") or []:
-            if isinstance(a, dict) and a.get("task"):
-                action_items.append(
-                    {
-                        "task": str(a.get("task", "")).strip(),
-                        "pic": str(a.get("pic", "-") or "-").strip(),
-                        "deadline": str(a.get("deadline", "-") or "-").strip(),
-                    }
-                )
-            elif isinstance(a, str) and a.strip():
-                action_items.append({"task": a.strip(), "pic": "-", "deadline": "-"})
+        parts = ((candidates[0].get("content") or {}).get("parts")) or []
+        text_chunks = [
+            str(p.get("text") or "")
+            for p in parts
+            if isinstance(p, dict) and p.get("text") and not p.get("thought")
+        ]
+        if not text_chunks:
+            text_chunks = [str(p.get("text") or "") for p in parts if isinstance(p, dict) and p.get("text")]
+        text = "\n".join(text_chunks).strip()
+        if not text:
+            raise RuntimeError("Gemini mengembalikan teks kosong.")
 
-        return {
-            "model": model,
-            "title": ai_title,
-            "participants": participants,
-            "summary": summary or "Ringkasan berhasil dibuat.",
-            "keyPoints": key_points,
-            "actionItems": action_items,
-        }
+        return self._parse_mom_json(
+            text,
+            provider="gemini",
+            model=model,
+            auto_title=auto_title,
+            extract_participants=extract_participants,
+        )
+
+    def _summarize_transcript(
+        self,
+        provider: str,
+        title: str,
+        transcript: str,
+        auto_title: bool = False,
+        extract_participants: bool = True,
+        ollama_model: str = "",
+        gemini_api_key: str = "",
+        gemini_model: str = "",
+    ) -> dict:
+        eff_provider = "gemini" if str(provider).strip().lower() == "gemini" else "ollama"
+        if not transcript.strip():
+            return {
+                "aiProvider": eff_provider,
+                "model": gemini_model or self._gemini_model if eff_provider == "gemini" else (ollama_model or "qwen2.5"),
+                "title": "",
+                "participants": [],
+                "summary": "Tidak ada percakapan suara yang terdeteksi pada rekaman ini.",
+                "keyPoints": [],
+                "actionItems": [],
+            }
+
+        if eff_provider == "gemini":
+            return self._summarize_with_gemini(
+                title,
+                transcript,
+                auto_title=auto_title,
+                extract_participants=extract_participants,
+                api_key_override=gemini_api_key,
+                model_override=gemini_model,
+            )
+        return self._summarize_with_ollama(
+            title,
+            transcript,
+            auto_title=auto_title,
+            extract_participants=extract_participants,
+            model_override=ollama_model,
+        )
+
+    def regenerate_mom(
+        self,
+        meeting_id: str,
+        ai_provider: str | None = None,
+        ai_model: str | None = None,
+        gemini_api_key: str | None = None,
+    ) -> dict:
+        safe_id = Path(meeting_id or "").name
+        jp = self._find_meeting_json(safe_id)
+        if not jp:
+            return {"ok": False, "error": "Meeting tidak ditemukan."}
+        try:
+            record = json.loads(jp.read_text(encoding="utf-8"))
+        except Exception as e:
+            return {"ok": False, "error": f"Gagal membaca data meeting: {e}"}
+
+        transcript = str(record.get("transcript") or "")
+        if not transcript.strip():
+            audio_str = str(record.get("audioFile") or "")
+            audio_p = Path(audio_str) if audio_str else (jp.parent / "audio" / f"{safe_id}.wav")
+            if audio_p.exists():
+                transcript = self._transcribe(audio_p, total_sec=int(record.get("duration") or 0))
+                record["transcript"] = transcript
+
+        if not transcript.strip():
+            return {"ok": False, "error": "Transkrip kosong sehingga MoM tidak dapat dibuat ulang."}
+
+        prov = (ai_provider or self._ai_provider or "ollama").strip().lower()
+        eff_provider = "gemini" if prov == "gemini" else "ollama"
+        eff_ollama_model = (ai_model if eff_provider == "ollama" and ai_model else self._ollama_model).strip()
+        eff_gemini_model = (ai_model if eff_provider == "gemini" and ai_model else self._gemini_model).strip()
+        eff_gemini_key = self._effective_gemini_key(gemini_api_key or "")
+
+        existing_participants = _parse_participants(record.get("participants"))
+        extract_participants = record.get("mode") != "offline" and not existing_participants
+
+        try:
+            ai = self._summarize_transcript(
+                eff_provider,
+                str(record.get("title") or "Meeting"),
+                transcript,
+                auto_title=False,
+                extract_participants=extract_participants,
+                ollama_model=eff_ollama_model,
+                gemini_api_key=eff_gemini_key,
+                gemini_model=eff_gemini_model,
+            )
+        except Exception as e:
+            engine_lbl = "Gemini API" if eff_provider == "gemini" else "Ollama Lokal"
+            return {"ok": False, "error": f"Gagal membuat MoM dengan {engine_lbl}: {e}"}
+
+        record["aiProvider"] = ai.get("aiProvider", eff_provider)
+        record["model"] = ai.get("model", eff_gemini_model if eff_provider == "gemini" else "qwen2.5")
+        record["summary"] = ai.get("summary", "")
+        record["keyPoints"] = ai.get("keyPoints", [])
+        record["actionItems"] = ai.get("actionItems", [])
+        if not existing_participants and ai.get("participants"):
+            record["participants"] = ai["participants"]
+
+        md_path = jp.parent / f"{record.get('id') or jp.stem}.md"
+        md_path.write_text(self._render_markdown(record), encoding="utf-8")
+        record["mdFile"] = str(md_path)
+
+        warning = ""
+        try:
+            docx_path = self.save_docx_mom(record)
+            record["docxFile"] = str(docx_path)
+        except Exception as e:
+            warning = f"MoM diperbarui, tetapi file Word (.docx) tidak bisa diperbarui (mungkin sedang dibuka): {e}"
+
+        jp.write_text(json.dumps(record, ensure_ascii=False, indent=2), encoding="utf-8")
+        res = {"ok": True, "item": record}
+        if warning:
+            res["warning"] = warning
+        return res
 
     def _process_audio_file(
         self,
@@ -957,6 +1361,10 @@ Transkrip Rapat:
         now: datetime.datetime,
         auto_title: bool = False,
         participants: list[str] | None = None,
+        ai_provider: str = "ollama",
+        ollama_model: str = "",
+        gemini_api_key: str = "",
+        gemini_model: str = DEFAULT_GEMINI_MODEL,
     ):
         with self._lock:
             self._state = "transcribing"
@@ -964,30 +1372,43 @@ Transkrip Rapat:
 
         transcript = self._transcribe(wav_path, total_sec=duration_sec)
 
+        eff_provider = "gemini" if str(ai_provider).strip().lower() == "gemini" else "ollama"
+        engine_name = "Gemini Web API" if eff_provider == "gemini" else "Ollama Lokal"
+
         with self._lock:
             self._state = "summarizing"
             self._status_msg = (
-                "Membuat Judul, Summary & Action Items dengan Ollama AI..."
+                f"Membuat Judul, Summary & Action Items dengan {engine_name}..."
                 if auto_title
-                else "Membuat Summary & Action Items dengan Ollama AI..."
+                else f"Membuat Summary & Action Items dengan {engine_name}..."
             )
 
         manual_participants = _parse_participants(participants)
         extract_participants = mode != "offline" and not manual_participants
 
         try:
-            ai = self._summarize_with_ollama(
+            ai = self._summarize_transcript(
+                eff_provider,
                 title,
                 transcript,
                 auto_title=auto_title,
                 extract_participants=extract_participants,
+                ollama_model=ollama_model,
+                gemini_api_key=gemini_api_key,
+                gemini_model=gemini_model,
             )
         except Exception as e:
+            hint = (
+                "Periksa Gemini API Key & koneksi internet."
+                if eff_provider == "gemini"
+                else "Pastikan Ollama lokal berjalan."
+            )
             ai = {
+                "aiProvider": eff_provider,
                 "model": "offline",
                 "title": "",
                 "participants": [],
-                "summary": f"Transkrip selesai, namun Ollama gagal dihubungi ({e}). Pastikan Ollama berjalan.",
+                "summary": f"Transkrip selesai, namun {engine_name} gagal dihubungi ({e}). {hint}",
                 "keyPoints": [],
                 "actionItems": [],
             }
@@ -1021,6 +1442,7 @@ Transkrip Rapat:
             "time": now.strftime("%H:%M"),
             "mode": mode,
             "duration": duration_sec,
+            "aiProvider": ai.get("aiProvider", eff_provider),
             "model": ai.get("model", "qwen2.5"),
             "participants": final_participants,
             "summary": ai.get("summary", ""),
@@ -1044,4 +1466,4 @@ Transkrip Rapat:
         with self._lock:
             self._state = "done"
             self._last_meeting_id = meeting_id
-            self._status_msg = f"Selesai! Word (.docx) & {len(record['actionItems'])} action items siap."
+            self._status_msg = f"Selesai ({engine_name})! Word (.docx) & {len(record['actionItems'])} action items siap."

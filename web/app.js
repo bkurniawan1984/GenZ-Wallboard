@@ -85,6 +85,10 @@
     weeklyTodos: {},
     events: {},
     gcalUrls: [],
+    meetingAiProvider: 'ollama',
+    meetingOllamaModel: '',
+    meetingGeminiApiKey: '',
+    meetingGeminiModel: 'gemini-2.5-flash',
     wallpaperIndex: 0,
   };
 
@@ -2132,8 +2136,9 @@
           <div class="meet-section-head">
             <span class="micro-tag">RINGKASAN (SUMMARY)</span>
             <div class="cal-nav">
+              <button class="chip-toggle" id="meet-regen-btn" title="Buat ulang Summary, Poin Penting & Action Items memakai AI Engine yang dipilih">🔄 Buat Ulang MoM</button>
               <button class="chip-toggle" id="meet-open-docx-btn" title="Buka dokumen Minutes of Meeting di Microsoft Word">📄 Buka Word (.docx)</button>
-              <span class="count-pill">${escapeHtml(m.date)} · ${fmtDur(m.duration)}</span>
+              <span class="count-pill">${escapeHtml(m.date)} · ${fmtDur(m.duration)}${m.model ? ` · ${escapeHtml(m.model)}` : ''}</span>
             </div>
           </div>
           <div class="meet-summary-text">${escapeHtml(m.summary || '-')}</div>
@@ -2367,6 +2372,58 @@
         });
       }
 
+      const regenBtn = col.querySelector('#meet-regen-btn');
+      if (regenBtn) {
+        regenBtn.addEventListener('click', async () => {
+          const prov = state.meetingAiProvider === 'gemini' ? 'gemini' : 'ollama';
+          const aiModel = prov === 'gemini'
+            ? (state.meetingGeminiModel || 'gemini-2.5-flash')
+            : (state.meetingOllamaModel || '');
+          const geminiKeyInput = document.getElementById('meet-gemini-key-input');
+          const geminiApiKey = geminiKeyInput ? geminiKeyInput.value.trim() : (state.meetingGeminiApiKey || '');
+          regenBtn.disabled = true;
+          regenBtn.textContent = prov === 'gemini' ? '⏳ Gemini...' : '⏳ Ollama...';
+          if (feedbackEl) feedbackEl.classList.add('hidden');
+          try {
+            const resp = await fetch('/api/meeting/regenerate', {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                id: m.id,
+                aiProvider: prov,
+                aiModel,
+                geminiApiKey,
+              }),
+            });
+            const rdata = await resp.json();
+            if (!rdata.ok) {
+              if (feedbackEl) {
+                feedbackEl.textContent = rdata.error || 'Gagal membuat ulang MoM.';
+                feedbackEl.classList.remove('hidden');
+              }
+              regenBtn.disabled = false;
+              regenBtn.textContent = '🔄 Buat Ulang MoM';
+              return;
+            }
+            await loadMeetingList(m.id);
+            if (rdata.warning) {
+              const fb = document.querySelector('#meet-title-feedback');
+              if (fb) {
+                fb.textContent = rdata.warning;
+                fb.classList.remove('hidden');
+              }
+            }
+          } catch {
+            if (feedbackEl) {
+              feedbackEl.textContent = 'Gagal menghubungi server untuk membuat ulang MoM.';
+              feedbackEl.classList.remove('hidden');
+            }
+            regenBtn.disabled = false;
+            regenBtn.textContent = '🔄 Buat Ulang MoM';
+          }
+        });
+      }
+
       const openDocxBtn = col.querySelector('#meet-open-docx-btn');
       if (openDocxBtn) {
         openDocxBtn.addEventListener('click', () => {
@@ -2423,7 +2480,14 @@
         else recBtn.textContent = '🎙️ Mulai Rekam';
       }
 
-      if (statusTxt) statusTxt.textContent = st.message || 'Siap merekam meeting';
+      if (statusTxt && (!statusTxt.dataset.manualErr || isRec || isProc)) {
+        delete statusTxt.dataset.manualErr;
+        statusTxt.textContent = st.message || 'Siap merekam meeting';
+      }
+      if (typeof st.geminiConfigured === 'boolean' && st.geminiConfigured !== meetGeminiEnvConfigured) {
+        meetGeminiEnvConfigured = st.geminiConfigured;
+        syncMeetAiUI();
+      }
       if (timerEl) timerEl.textContent = fmtDur(st.elapsed);
       if (meterEl) meterEl.style.width = isRec ? `${Math.round((st.level || 0) * 100)}%` : '0%';
 
@@ -2439,6 +2503,191 @@
       }
       lastSeenMeetState = st.state;
     } catch {}
+  }
+
+  let meetGeminiEnvConfigured = false;
+
+  function setMeetCfgStatus(el, text, kind = '') {
+    if (!el) return;
+    el.textContent = text;
+    el.classList.remove('ok', 'err');
+    if (kind) el.classList.add(kind);
+  }
+
+  function ensureSelectOption(selectEl, val, label = null) {
+    if (!selectEl || !val) return;
+    const exists = Array.from(selectEl.options).some((opt) => opt.value === val);
+    if (!exists) {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = label || val;
+      selectEl.appendChild(opt);
+    }
+  }
+
+  function syncMeetAiUI() {
+    const provider = state.meetingAiProvider === 'gemini' ? 'gemini' : 'ollama';
+    const subEl = document.getElementById('meet-ai-sub');
+    const badgeEl = document.getElementById('meet-ai-active-badge');
+    const cfgOllama = document.getElementById('meet-cfg-ollama');
+    const cfgGemini = document.getElementById('meet-cfg-gemini');
+    const ollamaSel = document.getElementById('meet-ollama-model-select');
+    const geminiKeyInp = document.getElementById('meet-gemini-key-input');
+    const geminiSel = document.getElementById('meet-gemini-model-select');
+
+    document.querySelectorAll('.meet-provider-tab').forEach((btn) => {
+      btn.classList.toggle('active', btn.dataset.provider === provider);
+    });
+
+    if (cfgOllama) cfgOllama.classList.toggle('hidden', provider !== 'ollama');
+    if (cfgGemini) cfgGemini.classList.toggle('hidden', provider !== 'gemini');
+
+    if (ollamaSel && state.meetingOllamaModel) {
+      ensureSelectOption(ollamaSel, state.meetingOllamaModel);
+      ollamaSel.value = state.meetingOllamaModel;
+    } else if (ollamaSel) {
+      ollamaSel.value = '';
+    }
+
+    if (geminiKeyInp && document.activeElement !== geminiKeyInp) {
+      geminiKeyInp.value = state.meetingGeminiApiKey || '';
+    }
+    const gemModel = state.meetingGeminiModel || 'gemini-2.5-flash';
+    if (geminiSel) {
+      ensureSelectOption(geminiSel, gemModel);
+      geminiSel.value = gemModel;
+    }
+
+    const hasGeminiKey = Boolean((state.meetingGeminiApiKey || '').trim() || meetGeminiEnvConfigured);
+    if (provider === 'gemini') {
+      if (subEl) subEl.textContent = `Whisper AI + Gemini Web API (${gemModel}) · Offline / Zoom / GMeet`;
+      if (badgeEl) {
+        badgeEl.textContent = hasGeminiKey ? gemModel : '⚠️ API Key Kosong';
+        badgeEl.classList.toggle('warn', !hasGeminiKey);
+      }
+    } else {
+      const oModel = state.meetingOllamaModel || 'Auto';
+      if (subEl) subEl.textContent = `Whisper AI + Ollama Lokal (${oModel}) · Offline / Zoom / GMeet`;
+      if (badgeEl) {
+        badgeEl.textContent = oModel;
+        badgeEl.classList.remove('warn');
+      }
+    }
+  }
+
+  async function saveMeetingAiConfig(patch = {}) {
+    Object.assign(state, patch);
+    syncMeetAiUI();
+    try {
+      const res = await fetch('/api/meeting/config', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          aiProvider: state.meetingAiProvider === 'gemini' ? 'gemini' : 'ollama',
+          ollamaModel: state.meetingOllamaModel || '',
+          geminiApiKey: state.meetingGeminiApiKey || '',
+          geminiModel: state.meetingGeminiModel || 'gemini-2.5-flash',
+        }),
+      });
+      const data = await res.json();
+      if (data && data.status && typeof data.status.geminiConfigured === 'boolean') {
+        meetGeminiEnvConfigured = data.status.geminiConfigured;
+        syncMeetAiUI();
+      }
+      return data;
+    } catch {
+      return { ok: false };
+    }
+  }
+
+  async function fetchOllamaModels() {
+    const sel = document.getElementById('meet-ollama-model-select');
+    const stEl = document.getElementById('meet-ollama-status');
+    setMeetCfgStatus(stEl, 'Memeriksa Ollama lokal...');
+    try {
+      const res = await fetch('/api/meeting/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'ollama' }),
+      });
+      if (!res.ok) {
+        setMeetCfgStatus(stEl, `Server HTTP ${res.status} — restart Gen-Z Wallboard jika baru update.`, 'err');
+        return;
+      }
+      const data = await res.json();
+      if (sel) {
+        const current = state.meetingOllamaModel || '';
+        sel.innerHTML = '<option value="">Auto (Terbaik yang tersedia)</option>';
+        (data.models || []).forEach((m) => {
+          const opt = document.createElement('option');
+          opt.value = m;
+          opt.textContent = m;
+          sel.appendChild(opt);
+        });
+        if (current) ensureSelectOption(sel, current);
+        sel.value = current;
+      }
+      if (data.ok) {
+        const count = (data.models || []).length;
+        setMeetCfgStatus(
+          stEl,
+          count > 0 ? `✓ Ollama aktif (${count} model terpasang).` : 'Ollama aktif, belum ada model terpasang.',
+          count > 0 ? 'ok' : ''
+        );
+      } else {
+        setMeetCfgStatus(stEl, data.error || 'Ollama lokal tidak terjangkau.', 'err');
+      }
+    } catch (err) {
+      setMeetCfgStatus(stEl, `Gagal menghubungi server (${err?.message || 'network error'}).`, 'err');
+    }
+  }
+
+  async function fetchGeminiModels() {
+    const sel = document.getElementById('meet-gemini-model-select');
+    const keyInp = document.getElementById('meet-gemini-key-input');
+    const stEl = document.getElementById('meet-gemini-status');
+    const apiKey = keyInp ? keyInp.value.trim() : (state.meetingGeminiApiKey || '');
+    setMeetCfgStatus(stEl, 'Menghubungi Gemini API...');
+    try {
+      const res = await fetch('/api/meeting/models', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ provider: 'gemini', geminiApiKey: apiKey }),
+      });
+      if (!res.ok) {
+        setMeetCfgStatus(stEl, `Server HTTP ${res.status} — restart Gen-Z Wallboard jika baru update.`, 'err');
+        return;
+      }
+      const data = await res.json();
+      if (sel && Array.isArray(data.models) && data.models.length > 0) {
+        const current = sel.value || state.meetingGeminiModel || 'gemini-2.5-flash';
+        sel.innerHTML = '';
+        data.models.forEach((m) => {
+          const opt = document.createElement('option');
+          opt.value = m;
+          opt.textContent = m;
+          sel.appendChild(opt);
+        });
+        if (data.models.includes(current)) {
+          sel.value = current;
+        } else {
+          const preferred = data.models.find((m) => m.includes('flash')) || data.models[0];
+          sel.value = preferred;
+          state.meetingGeminiModel = preferred;
+        }
+      }
+      if (data.ok) {
+        setMeetCfgStatus(stEl, `✓ Koneksi Gemini OK (${(data.models || []).length} model tersedia).`, 'ok');
+        await saveMeetingAiConfig({
+          meetingGeminiApiKey: apiKey,
+          meetingGeminiModel: sel ? sel.value : state.meetingGeminiModel,
+        });
+      } else {
+        setMeetCfgStatus(stEl, data.error || 'Gagal memverifikasi Gemini API Key.', 'err');
+      }
+    } catch (err) {
+      setMeetCfgStatus(stEl, `Gagal menghubungi server (${err?.message || 'network error'}).`, 'err');
+    }
   }
 
   function bindMeetingAI() {
@@ -2457,6 +2706,7 @@
       const willOpen = panel.classList.contains('hidden');
       panel.classList.toggle('hidden');
       if (willOpen) {
+        syncMeetAiUI();
         syncMeetTitleForMode();
         loadMeetingList();
         pollMeetingStatus();
@@ -2479,6 +2729,95 @@
       });
     });
 
+    const drawer = document.getElementById('meet-ai-config-drawer');
+    const cfgBtn = document.getElementById('meet-ai-config-btn');
+    if (cfgBtn && drawer) {
+      cfgBtn.addEventListener('click', () => {
+        const opening = drawer.classList.contains('hidden');
+        drawer.classList.toggle('hidden');
+        if (opening && state.meetingAiProvider !== 'gemini') {
+          fetchOllamaModels();
+        }
+      });
+    }
+
+    document.querySelectorAll('.meet-provider-tab').forEach((tab) => {
+      tab.addEventListener('click', async () => {
+        const nextProv = tab.dataset.provider === 'gemini' ? 'gemini' : 'ollama';
+        await saveMeetingAiConfig({ meetingAiProvider: nextProv });
+        if (nextProv === 'gemini') {
+          const hasKey = Boolean((state.meetingGeminiApiKey || '').trim() || meetGeminiEnvConfigured);
+          if (!hasKey && drawer) drawer.classList.remove('hidden');
+        } else if (drawer && !drawer.classList.contains('hidden')) {
+          fetchOllamaModels();
+        }
+      });
+    });
+
+    const ollamaSel = document.getElementById('meet-ollama-model-select');
+    if (ollamaSel) {
+      ollamaSel.addEventListener('change', () => {
+        saveMeetingAiConfig({ meetingOllamaModel: ollamaSel.value || '' });
+      });
+    }
+
+    const ollamaRefBtn = document.getElementById('meet-ollama-refresh-btn');
+    if (ollamaRefBtn) {
+      ollamaRefBtn.addEventListener('click', fetchOllamaModels);
+    }
+
+    const geminiKeyInp = document.getElementById('meet-gemini-key-input');
+    const geminiEyeBtn = document.getElementById('meet-gemini-eye-btn');
+    if (geminiEyeBtn && geminiKeyInp) {
+      geminiEyeBtn.addEventListener('click', () => {
+        const hidden = geminiKeyInp.type === 'password';
+        geminiKeyInp.type = hidden ? 'text' : 'password';
+      });
+    }
+
+    const geminiSel = document.getElementById('meet-gemini-model-select');
+    if (geminiSel) {
+      geminiSel.addEventListener('change', () => {
+        saveMeetingAiConfig({ meetingGeminiModel: geminiSel.value || 'gemini-2.5-flash' });
+      });
+    }
+
+    const geminiRefBtn = document.getElementById('meet-gemini-refresh-btn');
+    if (geminiRefBtn) {
+      geminiRefBtn.addEventListener('click', fetchGeminiModels);
+    }
+
+    const geminiSaveBtn = document.getElementById('meet-gemini-save-btn');
+    if (geminiSaveBtn) {
+      geminiSaveBtn.addEventListener('click', async () => {
+        const apiKey = geminiKeyInp ? geminiKeyInp.value.trim() : '';
+        const model = geminiSel ? geminiSel.value : 'gemini-2.5-flash';
+        const stEl = document.getElementById('meet-gemini-status');
+        await saveMeetingAiConfig({
+          meetingAiProvider: 'gemini',
+          meetingGeminiApiKey: apiKey,
+          meetingGeminiModel: model,
+        });
+        if (apiKey || meetGeminiEnvConfigured) {
+          await fetchGeminiModels();
+        } else {
+          setMeetCfgStatus(stEl, 'API Key dikosongkan. Masukkan API Key untuk memakai Gemini.', 'err');
+        }
+      });
+    }
+
+    const aiStudioLink = document.getElementById('meet-aistudio-link');
+    if (aiStudioLink) {
+      aiStudioLink.addEventListener('click', (e) => {
+        e.preventDefault();
+        fetch('/api/open-url', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ url: 'https://aistudio.google.com/apikey' }),
+        }).catch(() => {});
+      });
+    }
+
     document.getElementById('meet-toggle-rec-btn').addEventListener('click', async () => {
       if (lastSeenMeetState === 'recording') {
         await fetch('/api/meeting/stop', { method: 'POST' }).catch(() => {});
@@ -2487,15 +2826,38 @@
         const title = meetMode === 'offline' && meetTitleAutoFilled ? '' : rawTitle;
         const partInput = document.getElementById('meet-participants-input');
         const participants = meetMode === 'offline' && partInput ? partInput.value.trim() : '';
-        await fetch('/api/meeting/start', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ title, mode: meetMode, participants }),
-        }).catch(() => {});
+        const prov = state.meetingAiProvider === 'gemini' ? 'gemini' : 'ollama';
+        const aiModel = prov === 'gemini'
+          ? (state.meetingGeminiModel || 'gemini-2.5-flash')
+          : (state.meetingOllamaModel || '');
+        const geminiApiKey = geminiKeyInp ? geminiKeyInp.value.trim() : (state.meetingGeminiApiKey || '');
+        try {
+          const resp = await fetch('/api/meeting/start', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              title,
+              mode: meetMode,
+              participants,
+              aiProvider: prov,
+              aiModel,
+              geminiApiKey,
+            }),
+          });
+          const rdata = await resp.json();
+          if (!rdata.ok && rdata.error) {
+            const statusTxt = document.getElementById('meet-status-text');
+            if (statusTxt) {
+              statusTxt.dataset.manualErr = '1';
+              statusTxt.textContent = `Gagal: ${rdata.error}`;
+            }
+          }
+        } catch {}
       }
       pollMeetingStatus();
     });
 
+    syncMeetAiUI();
     pollMeetingStatus();
     meetPollTimer = setInterval(pollMeetingStatus, 1000);
   }
