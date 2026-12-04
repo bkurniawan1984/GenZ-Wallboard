@@ -103,12 +103,6 @@
   let selectedDateKey = dateKey(new Date());
   let quoteOffset = 0;
 
-  // Pomodoro state
-  let pomoDuration = 25 * 60;
-  let pomoRemaining = pomoDuration;
-  let pomoRunning = false;
-  let pomoInterval = null;
-
   // -------------------- Helpers --------------------
   function dateKey(d) {
     const y = d.getFullYear();
@@ -293,27 +287,98 @@
     } catch {}
   }
 
-  // -------------------- Weather Badge --------------------
+  // -------------------- Weather Badge & 5-Hour Forecast Card --------------------
   function weatherEmoji(code, isDay) {
     if (code === 0) return isDay ? '☀️' : '🌙';
-    if (code <= 3) return isDay ? '⛅' : '☁️';
+    if (code <= 2) return isDay ? '⛅' : '☁️';
+    if (code === 3) return '☁️';
     if (code <= 48) return '🌫️';
+    if (code <= 57) return '🌦️';
     if (code <= 67) return '🌧️';
     if (code <= 77) return '❄️';
     if (code <= 82) return '🌦️';
     return '⛈️';
   }
 
-  async function loadWeather() {
+  function weatherDescId(code) {
+    if (code === 0) return 'Cerah';
+    if (code === 1) return 'Cerah Berawan';
+    if (code === 2) return 'Berawan Sebagian';
+    if (code === 3) return 'Mendung';
+    if (code <= 48) return 'Berkabut';
+    if (code <= 55) return 'Gerimis';
+    if (code <= 57) return 'Gerimis Dingin';
+    if (code <= 61) return 'Hujan Ringan';
+    if (code <= 65) return 'Hujan Deras';
+    if (code <= 67) return 'Hujan Dingin';
+    if (code <= 77) return 'Bersalju';
+    if (code <= 82) return 'Hujan Lokal';
+    if (code >= 95) return 'Badai Petir';
+    return 'Berawan';
+  }
+
+  async function loadWeather(force = false) {
+    const refreshBtn = document.getElementById('refresh-weather-btn');
+    if (force && refreshBtn) {
+      refreshBtn.style.transform = 'rotate(360deg)';
+      setTimeout(() => { refreshBtn.style.transform = ''; }, 420);
+    }
+
+    const cityEl = document.getElementById('weather-card-city');
+    const iconEl = document.getElementById('weather-card-icon');
+    const tempEl = document.getElementById('weather-card-temp');
+    const descEl = document.getElementById('weather-card-desc');
+    const metaEl = document.getElementById('weather-card-meta');
+    const gridEl = document.getElementById('weather-hourly-grid');
+
     try {
-      const res = await fetch('/api/weather');
+      const res = await fetch(`/api/weather${force ? '?force=1' : ''}`);
       const w = await res.json();
       if (w && w.ok) {
-        document.getElementById('weather-icon').textContent = weatherEmoji(w.code, w.isDay);
-        document.getElementById('weather-text').textContent = `${w.temp}°C · ${w.city}`;
-        document.getElementById('weather-pill').classList.remove('hidden');
+        const icon = weatherEmoji(w.code, w.isDay);
+
+        if (cityEl) cityEl.textContent = w.city || 'Lokasi Anda';
+        if (iconEl) iconEl.textContent = icon;
+        if (tempEl) tempEl.textContent = `${w.temp}°C`;
+        if (descEl) descEl.textContent = weatherDescId(w.code);
+        if (metaEl) {
+          const bits = [];
+          if (w.feelsLike !== undefined) bits.push(`Terasa ${w.feelsLike}°`);
+          if (w.humidity !== undefined) bits.push(`💧 ${w.humidity}%`);
+          if (w.windSpeed !== undefined) bits.push(`💨 ${w.windSpeed} km/j`);
+          metaEl.textContent = bits.join(' · ') || 'Prakiraan 5 jam ke depan';
+        }
+
+        if (gridEl) {
+          const hours = Array.isArray(w.hourly) ? w.hourly.slice(0, 5) : [];
+          if (hours.length === 0) {
+            gridEl.innerHTML = `<div class="agenda-empty" style="grid-column:1/-1">Prakiraan per jam belum tersedia.</div>`;
+          } else {
+            gridEl.innerHTML = hours.map((h) => {
+              const rainProb = Number(h.rainProb || 0);
+              const rainClass = rainProb >= 30 ? 'wh-rain wet' : 'wh-rain';
+              const hIcon = weatherEmoji(h.code, h.isDay);
+              return `
+                <div class="weather-hour-col" title="${escapeHtml(h.time)} · ${escapeHtml(weatherDescId(h.code))} · Peluang hujan ${rainProb}%">
+                  <span class="wh-time">${escapeHtml(h.time)}</span>
+                  <span class="wh-icon">${hIcon}</span>
+                  <span class="wh-temp">${h.temp}°</span>
+                  <span class="${rainClass}">💧${rainProb}%</span>
+                </div>
+              `;
+            }).join('');
+          }
+        }
+      } else if (gridEl) {
+        if (descEl) descEl.textContent = 'Gagal memuat cuaca';
+        gridEl.innerHTML = `<div class="agenda-empty" style="grid-column:1/-1">Klik ↻ untuk coba muat ulang cuaca.</div>`;
       }
-    } catch {}
+    } catch {
+      if (descEl) descEl.textContent = 'Offline';
+      if (gridEl) {
+        gridEl.innerHTML = `<div class="agenda-empty" style="grid-column:1/-1">Cuaca akan dimuat saat terhubung internet.</div>`;
+      }
+    }
   }
 
   // -------------------- Theme & Mood --------------------
@@ -382,74 +447,6 @@
     } catch {
       listEl.innerHTML = `<div class="agenda-empty">Offline — berita akan dimuat saat terhubung internet.</div>`;
     }
-  }
-
-  // -------------------- Pomodoro Focus Timer --------------------
-  const RING_CIRC = 2 * Math.PI * 50;
-
-  function playGentleChime() {
-    try {
-      const ctx = new (window.AudioContext || window.webkitAudioContext)();
-      const notes = [523.25, 659.25, 783.99];
-      notes.forEach((freq, i) => {
-        const osc = ctx.createOscillator();
-        const gain = ctx.createGain();
-        osc.type = 'sine';
-        osc.frequency.value = freq;
-        const start = ctx.currentTime + i * 0.16;
-        gain.gain.setValueAtTime(0.001, start);
-        gain.gain.exponentialRampToValueAtTime(0.14, start + 0.05);
-        gain.gain.exponentialRampToValueAtTime(0.0001, start + 0.9);
-        osc.connect(gain);
-        gain.connect(ctx.destination);
-        osc.start(start);
-        osc.stop(start + 0.95);
-      });
-    } catch {}
-  }
-
-  function updatePomoUI() {
-    const m = String(Math.floor(pomoRemaining / 60)).padStart(2, '0');
-    const s = String(pomoRemaining % 60).padStart(2, '0');
-    document.getElementById('pomo-time').textContent = `${m}:${s}`;
-
-    const ratio = 1 - pomoRemaining / Math.max(pomoDuration, 1);
-    document.getElementById('pomo-ring-fg').style.strokeDashoffset = (RING_CIRC * ratio).toFixed(2);
-    document.getElementById('pomo-toggle').textContent = pomoRunning ? 'Jeda' : 'Mulai';
-  }
-
-  function startStopPomo() {
-    if (pomoRunning) {
-      pomoRunning = false;
-      clearInterval(pomoInterval);
-      document.getElementById('pomo-status').textContent = 'Dijeda sebentar ☕';
-    } else {
-      if (pomoRemaining <= 0) pomoRemaining = pomoDuration;
-      pomoRunning = true;
-      document.getElementById('pomo-status').textContent = 'Mode fokus aktif — you got this 🔥';
-      pomoInterval = setInterval(() => {
-        pomoRemaining -= 1;
-        if (pomoRemaining <= 0) {
-          pomoRemaining = 0;
-          pomoRunning = false;
-          clearInterval(pomoInterval);
-          document.getElementById('pomo-status').textContent = 'Sesi selesai! Waktunya istirahat 🎉';
-          playGentleChime();
-        }
-        updatePomoUI();
-      }, 1000);
-    }
-    updatePomoUI();
-  }
-
-  function resetPomo(minutes = null) {
-    pomoRunning = false;
-    clearInterval(pomoInterval);
-    if (minutes !== null) pomoDuration = minutes * 60;
-    pomoRemaining = pomoDuration;
-    document.getElementById('pomo-status').textContent =
-      pomoDuration >= 1500 ? 'Siap untuk deep work ✨' : 'Waktunya recharge sebentar 🌿';
-    updatePomoUI();
   }
 
   // -------------------- Sticky Notes Wallboard --------------------
@@ -1420,16 +1417,11 @@
     const modeBtn = document.getElementById('wp-mode-btn');
     if (modeBtn) modeBtn.addEventListener('click', cycleWallpaperMode);
 
-    // Pomodoro controls
-    document.querySelectorAll('.pomo-mode').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        document.querySelectorAll('.pomo-mode').forEach((b) => b.classList.remove('active'));
-        btn.classList.add('active');
-        resetPomo(Number(btn.dataset.min));
-      });
-    });
-    document.getElementById('pomo-toggle').addEventListener('click', startStopPomo);
-    document.getElementById('pomo-reset').addEventListener('click', () => resetPomo());
+    // Weather refresh button
+    const refreshWeatherBtn = document.getElementById('refresh-weather-btn');
+    if (refreshWeatherBtn) {
+      refreshWeatherBtn.addEventListener('click', () => loadWeather(true));
+    }
 
     // Live Indonesia News tabs & refresh
     document.querySelectorAll('.news-tab').forEach((tab) => {
@@ -2892,7 +2884,6 @@
     updateEffectButton();
     renderCalendar();
     renderTodos();
-    updatePomoUI();
     updateClock();
     setInterval(updateClock, 1000);
 

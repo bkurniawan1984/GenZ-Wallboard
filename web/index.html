@@ -37,11 +37,6 @@
         <button class="glass-pill mood-pill" id="mood-btn" title="Klik untuk ganti mood kerja">
           <span id="mood-text">🔥 Locked In</span>
         </button>
-
-        <div class="glass-pill weather-pill hidden" id="weather-pill">
-          <span id="weather-icon">🌤️</span>
-          <span id="weather-text">--°C</span>
-        </div>
       </div>
 
       <div class="top-center">
@@ -143,33 +138,29 @@
           </div>
         </article>
 
-        <!-- Focus / Pomodoro Card -->
-        <article class="bento-card focus-card">
-          <div class="card-top-row">
-            <span class="micro-tag">FOCUS TIMER</span>
-            <div class="pomo-modes">
-              <button class="pomo-mode active" data-min="25">25m</button>
-              <button class="pomo-mode" data-min="5">5m</button>
-              <button class="pomo-mode" data-min="15">15m</button>
+        <!-- Local Weather & 5-Hour Forecast Card -->
+        <article class="bento-card weather-card">
+          <div class="card-top-row weather-top-row">
+            <div class="weather-title-wrap">
+              <span class="micro-tag">CUACA LOKAL</span>
+              <span class="weather-city-pill" id="weather-card-city">Mendeteksi lokasi...</span>
+            </div>
+            <button class="icon-mini-btn" id="refresh-weather-btn" title="Muat ulang prakiraan cuaca">↻</button>
+          </div>
+
+          <div class="weather-now-row">
+            <div class="weather-hero-left">
+              <span class="weather-big-icon" id="weather-card-icon">🌤️</span>
+              <span class="weather-big-temp" id="weather-card-temp">--°</span>
+            </div>
+            <div class="weather-now-info">
+              <div class="weather-desc" id="weather-card-desc">Memuat cuaca...</div>
+              <div class="weather-submeta" id="weather-card-meta">Prakiraan 5 jam ke depan</div>
             </div>
           </div>
 
-          <div class="pomo-body">
-            <div class="pomo-ring-wrap">
-              <svg class="pomo-ring" viewBox="0 0 120 120">
-                <circle class="ring-bg" cx="60" cy="60" r="50"></circle>
-                <circle class="ring-fg" id="pomo-ring-fg" cx="60" cy="60" r="50"></circle>
-              </svg>
-              <div class="pomo-time" id="pomo-time">25:00</div>
-            </div>
-
-            <div class="pomo-controls">
-              <div class="pomo-status" id="pomo-status">Siap untuk deep work ✨</div>
-              <div class="pomo-btns">
-                <button class="primary-pill-btn" id="pomo-toggle">Mulai</button>
-                <button class="ghost-pill-btn" id="pomo-reset">Reset</button>
-              </div>
-            </div>
+          <div class="weather-hourly-grid" id="weather-hourly-grid">
+            <div class="agenda-empty">Memuat prakiraan 5 jam ke depan...</div>
           </div>
         </article>
 

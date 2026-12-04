@@ -129,6 +129,7 @@ DEFAULT_CONFIG = {
 STATE_LOCK = threading.Lock()
 WALLPAPER_LOCK = threading.Lock()
 WEATHER_CACHE = {"ts": 0, "data": None}
+WEATHER_LOC_CACHE = {"ts": 0, "data": None}
 GCAL_SYNC = GoogleCalendarSync(DATA_DIR)
 MEETING_AI = MeetingAIAssistant(BASE_DIR)
 
@@ -470,42 +471,106 @@ class WallpaperEngine:
 WALLPAPER_ENGINE = WallpaperEngine()
 
 
-def fetch_weather():
+def _detect_weather_location(force: bool = False) -> tuple[float, float, str]:
     now = time.time()
-    if WEATHER_CACHE["data"] and (now - WEATHER_CACHE["ts"] < 1800):
+    if not force and WEATHER_LOC_CACHE["data"] and (now - WEATHER_LOC_CACHE["ts"] < 21600):
+        return WEATHER_LOC_CACHE["data"]
+
+    providers = (
+        (
+            "https://ipwho.is/",
+            lambda d: (d.get("latitude"), d.get("longitude"), d.get("city")) if d.get("success", True) else (None, None, None),
+        ),
+        (
+            "http://ip-api.com/json/?fields=status,city,lat,lon",
+            lambda d: (d.get("lat"), d.get("lon"), d.get("city")) if d.get("status") == "success" else (None, None, None),
+        ),
+        (
+            "https://ipapi.co/json/",
+            lambda d: (d.get("latitude"), d.get("longitude"), d.get("city")),
+        ),
+    )
+    for url, extractor in providers:
+        try:
+            req = urllib.request.Request(url, headers={"User-Agent": "GenZWallboard/1.0"})
+            with urllib.request.urlopen(req, timeout=5) as r:
+                loc = json.loads(r.read().decode("utf-8"))
+            lat, lon, city = extractor(loc)
+            if lat is not None and lon is not None:
+                resolved = (float(lat), float(lon), str(city or "Local").strip() or "Local")
+                WEATHER_LOC_CACHE["ts"] = now
+                WEATHER_LOC_CACHE["data"] = resolved
+                return resolved
+        except Exception:
+            continue
+
+    if WEATHER_LOC_CACHE["data"]:
+        return WEATHER_LOC_CACHE["data"]
+    raise ValueError("Unable to detect location")
+
+
+def fetch_weather(force: bool = False):
+    now = time.time()
+    if not force and WEATHER_CACHE["data"] and (now - WEATHER_CACHE["ts"] < 1800):
         return WEATHER_CACHE["data"]
     try:
-        req = urllib.request.Request(
-            "https://ipapi.co/json/",
-            headers={"User-Agent": "GenZWallboard/1.0"},
-        )
-        with urllib.request.urlopen(req, timeout=5) as r:
-            loc = json.loads(r.read().decode("utf-8"))
-        lat = loc.get("latitude")
-        lon = loc.get("longitude")
-        city = loc.get("city") or "Local"
-        if lat is None or lon is None:
-            raise ValueError("No coordinates")
+        lat, lon, city = _detect_weather_location(force=force)
         w_url = (
             f"https://api.open-meteo.com/v1/forecast?latitude={lat}&longitude={lon}"
-            "&current=temperature_2m,weather_code,is_day&timezone=auto"
+            "&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,is_day,wind_speed_10m"
+            "&hourly=temperature_2m,weather_code,precipitation_probability,is_day"
+            "&forecast_days=2&timezone=auto"
         )
         req2 = urllib.request.Request(w_url, headers={"User-Agent": "GenZWallboard/1.0"})
-        with urllib.request.urlopen(req2, timeout=5) as r2:
+        with urllib.request.urlopen(req2, timeout=6) as r2:
             w = json.loads(r2.read().decode("utf-8"))
         cur = w.get("current", {})
+        cur_time = str(cur.get("time") or "")
+        cur_hour_key = cur_time[:13]
+
+        hourly_raw = w.get("hourly", {})
+        h_times = hourly_raw.get("time") or []
+        h_temps = hourly_raw.get("temperature_2m") or []
+        h_codes = hourly_raw.get("weather_code") or []
+        h_rains = hourly_raw.get("precipitation_probability") or []
+        h_days = hourly_raw.get("is_day") or []
+
+        hourly = []
+        for idx, t_str in enumerate(h_times):
+            if cur_hour_key and str(t_str)[:13] <= cur_hour_key:
+                continue
+            hhmm = str(t_str)[11:16] if len(str(t_str)) >= 16 else str(t_str)
+            hourly.append(
+                {
+                    "time": hhmm,
+                    "temp": round(h_temps[idx]) if idx < len(h_temps) and h_temps[idx] is not None else 0,
+                    "code": int(h_codes[idx]) if idx < len(h_codes) and h_codes[idx] is not None else 0,
+                    "rainProb": int(h_rains[idx]) if idx < len(h_rains) and h_rains[idx] is not None else 0,
+                    "isDay": bool(h_days[idx]) if idx < len(h_days) and h_days[idx] is not None else True,
+                }
+            )
+            if len(hourly) >= 5:
+                break
+
         result = {
             "ok": True,
             "city": city,
             "temp": round(cur.get("temperature_2m", 0)),
-            "code": cur.get("weather_code", 0),
+            "feelsLike": round(cur.get("apparent_temperature", cur.get("temperature_2m", 0))),
+            "humidity": int(round(cur.get("relative_humidity_2m", 0))),
+            "windSpeed": round(cur.get("wind_speed_10m", 0)),
+            "code": int(cur.get("weather_code", 0)),
             "isDay": bool(cur.get("is_day", 1)),
+            "hourly": hourly,
+            "updatedAt": datetime.datetime.now().strftime("%H:%M"),
         }
         WEATHER_CACHE["ts"] = now
         WEATHER_CACHE["data"] = result
         return result
-    except Exception:
-        return {"ok": False}
+    except Exception as e:
+        if WEATHER_CACHE["data"]:
+            return WEATHER_CACHE["data"]
+        return {"ok": False, "error": str(e)}
 
 
 NEWS_CACHE = {}
@@ -660,7 +725,9 @@ class WallboardHTTPHandler(http.server.BaseHTTPRequestHandler):
             return self._send_json(wp)
 
         if route == "/api/weather":
-            return self._send_json(fetch_weather())
+            qs = urllib.parse.parse_qs(parsed.query)
+            force = qs.get("force", ["0"])[0] == "1"
+            return self._send_json(fetch_weather(force=force))
 
         if route == "/api/news":
             qs = urllib.parse.parse_qs(parsed.query)
