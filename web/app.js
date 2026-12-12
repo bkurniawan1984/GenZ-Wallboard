@@ -20,6 +20,7 @@
     { id: 'leaves', label: '🍃 Leaves' },
     { id: 'fireflies', label: '✨ Fireflies' },
     { id: 'rain', label: '🌧️ Rain' },
+    { id: 'snow', label: '❄️ Snow' },
     { id: 'petals', label: '🌸 Petals' },
     { id: 'aurora', label: '🌌 Aurora' },
     { id: 'clean', label: '⚡ Clean' },
@@ -1223,6 +1224,21 @@
           alpha: 0.14 + Math.random() * 0.24,
         });
       }
+    } else if (effect === 'snow') {
+      for (let i = 0; i < 90; i++) {
+        const depth = Math.random();
+        particles.push({
+          x: Math.random() * w,
+          y: Math.random() * h,
+          r: 1.2 + depth * 3.6,
+          vy: 0.45 + depth * 1.35,
+          vx: -0.15 + Math.random() * 0.45,
+          swayAmp: 0.25 + depth * 0.65,
+          swaySpeed: 0.8 + Math.random() * 1.1,
+          phase: Math.random() * Math.PI * 2,
+          alpha: 0.28 + depth * 0.56,
+        });
+      }
     } else if (effect === 'petals') {
       for (let i = 0; i < 34; i++) {
         particles.push({
@@ -1346,6 +1362,25 @@
         p.x -= p.speed * 0.18;
         p.y += p.speed;
         if (p.y > h) { p.y = -25; p.x = Math.random() * (w + 150); }
+      }
+    } else if (effect === 'snow') {
+      for (const p of particles) {
+        p.x += p.vx + Math.sin(animTime * p.swaySpeed + p.phase) * p.swayAmp;
+        p.y += p.vy;
+        if (p.y > h + 12) { p.y = -12; p.x = Math.random() * w; }
+        if (p.x > w + 12) p.x = -12;
+        if (p.x < -12) p.x = w + 12;
+
+        const twinkle = 0.82 + 0.18 * Math.sin(animTime * 2.1 + p.phase);
+        const a = p.alpha * twinkle;
+        const grad = ctx.createRadialGradient(p.x, p.y, 0, p.x, p.y, p.r * 1.8);
+        grad.addColorStop(0, `rgba(255, 255, 255, ${a.toFixed(3)})`);
+        grad.addColorStop(0.55, `rgba(232, 245, 255, ${(a * 0.65).toFixed(3)})`);
+        grad.addColorStop(1, 'rgba(220, 240, 255, 0)');
+        ctx.fillStyle = grad;
+        ctx.beginPath();
+        ctx.arc(p.x, p.y, p.r * 1.8, 0, Math.PI * 2);
+        ctx.fill();
       }
     } else if (effect === 'petals') {
       for (const p of particles) {
