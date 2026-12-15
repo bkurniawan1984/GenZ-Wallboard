@@ -85,6 +85,64 @@ def _parse_participants(raw) -> list[str]:
     return out
 
 
+def _compact_transcript_for_llm(transcript: str) -> str:
+    """Strip [MM:SS] / [HH:MM:SS] timestamps and group into compact paragraphs to save ~35% LLM tokens."""
+    lines = []
+    for raw_line in (transcript or "").splitlines():
+        cleaned = re.sub(r"^\s*\[\d{1,2}:\d{2}(?::\d{2})?\]\s*", "", raw_line).strip()
+        if cleaned:
+            lines.append(cleaned)
+    if not lines:
+        return (transcript or "").strip()
+    paras = []
+    buf = []
+    for ln in lines:
+        buf.append(ln)
+        if len(buf) >= 8:
+            paras.append(" ".join(buf))
+            buf = []
+    if buf:
+        paras.append(" ".join(buf))
+    return "\n\n".join(paras)
+
+
+def _split_text_chunks(text: str, max_chunk_chars: int = 12000, max_chunks: int = 4) -> list[str]:
+    """Split long compacted transcript into at most max_chunks balanced chunks covering start to end."""
+    t = (text or "").strip()
+    if not t:
+        return []
+    if len(t) <= max_chunk_chars:
+        return [t]
+
+    paras = [p.strip() for p in t.split("\n\n") if p.strip()]
+    chunks = []
+    cur = []
+    cur_len = 0
+    for p in paras:
+        if cur and cur_len + len(p) + 2 > max_chunk_chars:
+            chunks.append("\n\n".join(cur))
+            cur = [p]
+            cur_len = len(p)
+        else:
+            cur.append(p)
+            cur_len += len(p) + (2 if cur_len else 0)
+    if cur:
+        chunks.append("\n\n".join(cur))
+
+    if len(chunks) <= max_chunks:
+        return chunks
+
+    # Evenly sample max_chunks across the full meeting (always keeping first and last)
+    idxs = [round(i * (len(chunks) - 1) / (max_chunks - 1)) for i in range(max_chunks)]
+    picked = []
+    seen = set()
+    for idx in idxs:
+        if idx not in seen:
+            seen.add(idx)
+            picked.append(chunks[idx][:max_chunk_chars])
+    return picked
+
+
 def _resample_to_16k_mono(pcm_bytes: bytes, channels: int, src_sr: int) -> np.ndarray:
     """Convert raw int16 PCM bytes to float32 mono 16kHz numpy array."""
     if not pcm_bytes:
@@ -1013,19 +1071,47 @@ class MeetingAIAssistant:
         except Exception as e:
             return {"ok": False, "models": list(RECOMMENDED_GEMINI_MODELS), "error": str(e)}
 
-    def _build_mom_prompt(
+    def _build_mom_schema(self, auto_title: bool = False, extract_participants: bool = True) -> dict:
+        props = {}
+        required = []
+        if auto_title:
+            props["title"] = {"type": "string"}
+            required.append("title")
+        if extract_participants:
+            props["participants"] = {"type": "array", "items": {"type": "string"}}
+            required.append("participants")
+        props["summary"] = {"type": "string"}
+        props["keyPoints"] = {"type": "array", "items": {"type": "string"}}
+        props["actionItems"] = {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "properties": {
+                    "task": {"type": "string"},
+                    "pic": {"type": "string"},
+                    "deadline": {"type": "string"},
+                },
+                "required": ["task", "pic", "deadline"],
+            },
+        }
+        required.extend(["summary", "keyPoints", "actionItems"])
+        return {
+            "type": "object",
+            "properties": props,
+            "required": required,
+        }
+
+    def _build_mom_instructions(
         self,
         title: str,
-        transcript: str,
         auto_title: bool = False,
         extract_participants: bool = True,
-        max_chars: int = 9500,
+        is_merged: bool = False,
     ) -> str:
-        clipped = transcript[:max_chars]
         header_line = (
-            "Analisis transkrip rapat berikut."
+            "Analisis catatan rapat berikut."
             if auto_title
-            else f'Analisis transkrip rapat berikut untuk meeting berjudul "{title}".'
+            else f'Analisis {"rangkuman bagian-bagian" if is_merged else "transkrip"} rapat berikut untuk meeting berjudul "{title}".'
         )
         req_lines = []
         schema_lines = []
@@ -1039,12 +1125,14 @@ class MeetingAIAssistant:
                 '"participants": daftar unik nama peserta atau tim yang disebut/terlibat dalam rapat (mis. "Pak Budi", "Bu Sari", "Tim Produk", "Tim Operasional").'
             )
             schema_lines.append('  "participants": ["Nama / Tim 1", "Nama / Tim 2"],')
-        req_lines.append('"summary": 3-4 kalimat ringkasan eksekutif dalam Bahasa Indonesia yang rapi dan jelas.')
+        req_lines.append(
+            '"summary": 3-5 kalimat ringkasan eksekutif dalam Bahasa Indonesia yang padat, rapi, dan mencakup topik utama rapat.'
+        )
         schema_lines.append('  "summary": "...",')
-        req_lines.append('"keyPoints": 3 sampai 6 poin pembahasan & keputusan penting yang dibahas dalam rapat.')
+        req_lines.append('"keyPoints": 4 sampai 8 poin pembahasan, angka penting, & keputusan kunci dalam rapat.')
         schema_lines.append('  "keyPoints": [\n    "Poin penting 1",\n    "Poin penting 2"\n  ],')
         req_lines.append(
-            '"actionItems": 2 sampai 6 tindak lanjut konkret (termasuk komitmen implisit seperti siapa yang akan kirim data, membuat dashboard/database, menambahkan detail, memverifikasi, atau koordinasi).'
+            '"actionItems": 2 sampai 8 tindak lanjut konkret (termasuk komitmen implisit seperti siapa yang akan kirim data, follow-up, verifikasi, atau koordinasi).'
         )
         schema_lines.append(
             '  "actionItems": [\n    {"task": "Tindak lanjut konkret", "pic": "Nama orang atau Tim (mis. Tim Produk / Pak Budi)", "deadline": "Target waktu jika disebut, atau -"}\n  ]'
@@ -1054,19 +1142,31 @@ class MeetingAIAssistant:
         schema_body = "\n".join(schema_lines)
         return f"""Kamu adalah asisten notulen rapat profesional berbahasa Indonesia.
 {header_line}
-Catatan: transkrip berasal dari speech-to-text otomatis, jadi perbaiki istilah atau nama yang salah ketik berdasarkan konteks kerja.
+Catatan: transkrip berasal dari speech-to-text otomatis, jadi perbaiki istilah teknis atau nama yang salah ketik berdasarkan konteks kerja.
 
-WAJIB isi semua bagian berikut secara konkret berdasarkan isi transkrip:
+WAJIB isi semua bagian berikut secara konkret berdasarkan isi rapat (jangan kosong):
 {numbered_reqs}
 
 Balas HANYA dalam format JSON valid persis seperti ini:
 {{
 {schema_body}
-}}
+}}"""
 
-Transkrip Rapat:
-{clipped}
-"""
+    def _build_mom_prompt(
+        self,
+        title: str,
+        transcript: str,
+        auto_title: bool = False,
+        extract_participants: bool = True,
+        max_chars: int = 120000,
+    ) -> str:
+        compact = _compact_transcript_for_llm(transcript)[:max_chars]
+        instructions = self._build_mom_instructions(
+            title,
+            auto_title=auto_title,
+            extract_participants=extract_participants,
+        )
+        return f"{instructions}\n\nTranskrip Rapat:\n{compact}\n"
 
     def _parse_mom_json(
         self,
@@ -1089,32 +1189,80 @@ Transkrip Rapat:
         if not isinstance(parsed, dict):
             parsed = {"summary": clean_text, "keyPoints": [], "actionItems": []}
 
-        participants = _parse_participants(parsed.get("participants")) if extract_participants else []
-        ai_title = str(parsed.get("title") or "").strip().strip('"\' ')[:80] if auto_title else ""
-        summary = str(parsed.get("summary") or "").strip()
-        key_points = [str(x).strip() for x in (parsed.get("keyPoints") or []) if str(x).strip()]
+        raw_participants = parsed.get("participants") or parsed.get("peserta") or []
+        participants = _parse_participants(raw_participants) if extract_participants else []
+        ai_title = (
+            str(parsed.get("title") or parsed.get("judul") or "").strip().strip('"\' ')[:80]
+            if auto_title
+            else ""
+        )
+        summary = str(parsed.get("summary") or parsed.get("ringkasan") or "").strip()
+        raw_kp = parsed.get("keyPoints") or parsed.get("key_points") or parsed.get("poinPenting") or []
+        key_points = [str(x).strip() for x in raw_kp if str(x).strip()] if isinstance(raw_kp, list) else []
+        raw_ai = parsed.get("actionItems") or parsed.get("action_items") or []
         action_items = []
-        for a in parsed.get("actionItems") or []:
-            if isinstance(a, dict) and a.get("task"):
-                action_items.append(
-                    {
-                        "task": str(a.get("task", "")).strip(),
-                        "pic": str(a.get("pic", "-") or "-").strip(),
-                        "deadline": str(a.get("deadline", "-") or "-").strip(),
-                    }
-                )
-            elif isinstance(a, str) and a.strip():
-                action_items.append({"task": a.strip(), "pic": "-", "deadline": "-"})
+        if isinstance(raw_ai, list):
+            for a in raw_ai:
+                if isinstance(a, dict) and (a.get("task") or a.get("action")):
+                    action_items.append(
+                        {
+                            "task": str(a.get("task") or a.get("action") or "").strip(),
+                            "pic": str(a.get("pic", "-") or "-").strip(),
+                            "deadline": str(a.get("deadline", "-") or "-").strip(),
+                        }
+                    )
+                elif isinstance(a, str) and a.strip():
+                    action_items.append({"task": a.strip(), "pic": "-", "deadline": "-"})
+
+        if not summary and not key_points and not action_items:
+            raise RuntimeError("Model AI mengembalikan respons JSON kosong atau tidak sesuai skema MoM.")
+
+        if not summary and key_points:
+            summary = " ".join(key_points[:3])
 
         return {
             "aiProvider": provider,
             "model": model,
             "title": ai_title,
             "participants": participants,
-            "summary": summary or "Ringkasan berhasil dibuat.",
+            "summary": summary,
             "keyPoints": key_points,
             "actionItems": action_items,
         }
+
+    def _call_ollama_json(
+        self,
+        model: str,
+        system_prompt: str,
+        user_prompt: str,
+        schema: dict,
+        num_ctx: int = 8192,
+        num_predict: int = 1200,
+    ) -> str:
+        req_body = json.dumps(
+            {
+                "model": model,
+                "system": system_prompt,
+                "prompt": user_prompt,
+                "stream": False,
+                "format": schema,
+                "options": {
+                    "temperature": 0.2,
+                    "num_ctx": num_ctx,
+                    "num_predict": num_predict,
+                },
+            }
+        ).encode("utf-8")
+
+        req = urllib.request.Request(
+            "http://127.0.0.1:11434/api/generate",
+            data=req_body,
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=300) as resp:
+            raw = json.loads(resp.read().decode("utf-8"))
+        return (raw.get("response") or "").strip()
 
     def _summarize_with_ollama(
         self,
@@ -1125,34 +1273,96 @@ Transkrip Rapat:
         model_override: str = "",
     ) -> dict:
         model = self._pick_ollama_model(model_override)
-        prompt = self._build_mom_prompt(
+        compact = _compact_transcript_for_llm(transcript)
+        final_schema = self._build_mom_schema(auto_title=auto_title, extract_participants=extract_participants)
+
+        # Single-pass when compacted transcript fits comfortably inside 8192-token context
+        if len(compact) <= 13500:
+            system_prompt = self._build_mom_instructions(
+                title,
+                auto_title=auto_title,
+                extract_participants=extract_participants,
+            )
+            text = self._call_ollama_json(
+                model=model,
+                system_prompt=system_prompt,
+                user_prompt=f"Transkrip Rapat:\n{compact}",
+                schema=final_schema,
+                num_ctx=8192,
+                num_predict=1400,
+            )
+            return self._parse_mom_json(
+                text,
+                provider="ollama",
+                model=model,
+                auto_title=auto_title,
+                extract_participants=extract_participants,
+            )
+
+        # Multi-chunk map-reduce for long meetings (e.g. 30-60+ minutes) so entire meeting is covered
+        chunks = _split_text_chunks(compact, max_chunk_chars=11500, max_chunks=4)
+        chunk_schema = self._build_mom_schema(auto_title=False, extract_participants=extract_participants)
+        chunk_system = self._build_mom_instructions(
+            title or "Rapat Kerja",
+            auto_title=False,
+            extract_participants=extract_participants,
+        )
+
+        partial_notes = []
+        for idx, chunk_text in enumerate(chunks, start=1):
+            with self._lock:
+                if self._state == "summarizing":
+                    self._status_msg = f"Merangkum bagian {idx}/{len(chunks)} dengan Ollama Lokal..."
+            c_raw = self._call_ollama_json(
+                model=model,
+                system_prompt=chunk_system,
+                user_prompt=f"Bagian {idx} dari {len(chunks)} Transkrip Rapat:\n{chunk_text}",
+                schema=chunk_schema,
+                num_ctx=8192,
+                num_predict=800,
+            )
+            c_parsed = self._parse_mom_json(
+                c_raw,
+                provider="ollama",
+                model=model,
+                auto_title=False,
+                extract_participants=extract_participants,
+            )
+            partial_notes.append(
+                {
+                    "bagian": f"{idx}/{len(chunks)}",
+                    "participants": c_parsed.get("participants", []),
+                    "summary": c_parsed.get("summary", ""),
+                    "keyPoints": c_parsed.get("keyPoints", []),
+                    "actionItems": c_parsed.get("actionItems", []),
+                }
+            )
+
+        with self._lock:
+            if self._state == "summarizing":
+                self._status_msg = "Menyusun MoM final dari seluruh bagian rapat..."
+
+        merge_system = self._build_mom_instructions(
             title,
-            transcript,
             auto_title=auto_title,
             extract_participants=extract_participants,
-            max_chars=9500,
+            is_merged=True,
         )
-        req_body = json.dumps(
-            {
-                "model": model,
-                "prompt": prompt,
-                "stream": False,
-                "format": "json",
-                "options": {"temperature": 0.2, "num_ctx": 4096},
-            }
-        ).encode("utf-8")
-
-        req = urllib.request.Request(
-            "http://127.0.0.1:11434/api/generate",
-            data=req_body,
-            headers={"Content-Type": "application/json"},
-            method="POST",
+        merge_prompt = (
+            "Gabungkan seluruh rangkuman bagian rapat berikut menjadi satu Minutes of Meeting (MoM) final yang utuh, "
+            "tanpa duplikasi, mencakup seluruh topik penting dari awal sampai akhir rapat:\n\n"
+            + json.dumps(partial_notes, ensure_ascii=False, indent=2)
         )
-        with urllib.request.urlopen(req, timeout=240) as resp:
-            raw = json.loads(resp.read().decode("utf-8"))
-        text = (raw.get("response") or "").strip()
+        final_text = self._call_ollama_json(
+            model=model,
+            system_prompt=merge_system,
+            user_prompt=merge_prompt,
+            schema=final_schema,
+            num_ctx=8192,
+            num_predict=1500,
+        )
         return self._parse_mom_json(
-            text,
+            final_text,
             provider="ollama",
             model=model,
             auto_title=auto_title,
