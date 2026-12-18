@@ -534,6 +534,23 @@ body.zen-mode #zen-btn {
 /* ================= CLOCK CARD ================= */
 .clock-card {
   flex: 0 0 auto;
+  padding: 14px 18px 13px 18px;
+}
+
+.clock-main-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 6px;
+}
+
+.clock-tz-tag {
+  text-align: right;
+  line-height: 1.4;
+  flex-shrink: 0;
+  align-self: flex-start;
+  margin-top: 4px;
 }
 
 .clock-display {
@@ -541,11 +558,11 @@ body.zen-mode #zen-btn {
   align-items: baseline;
   line-height: 1;
   font-family: var(--font-display);
-  margin: 4px 0 10px 0;
+  margin: 0;
 }
 
 .clock-hm {
-  font-size: 80px;
+  font-size: 72px;
   font-weight: 700;
   letter-spacing: -0.04em;
   background: linear-gradient(180deg, #ffffff 30%, color-mix(in srgb, var(--accent-2) 70%, #ffffff) 100%);
@@ -554,7 +571,7 @@ body.zen-mode #zen-btn {
 }
 
 .clock-colon {
-  font-size: 72px;
+  font-size: 64px;
   font-weight: 700;
   margin: 0 2px;
   color: var(--accent);
@@ -589,10 +606,10 @@ body.zen-mode #zen-btn {
 }
 
 .date-line {
-  font-size: 16px;
+  font-size: 15px;
   font-weight: 600;
   color: var(--text-soft);
-  margin-bottom: 16px;
+  margin-bottom: 0;
 }
 
 .progress-stack {
@@ -768,15 +785,95 @@ body.zen-mode #zen-btn {
   color: #7dd3fc;
 }
 
+/* ================= LIVE CPU & MEMORY MONITOR CARD ================= */
+.sysmon-card {
+  flex: 0 0 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px 12px 16px;
+}
+
+.sysmon-top-row {
+  margin-bottom: 0;
+}
+
+.sysmon-pills {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.sysmon-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 600;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: var(--text-soft);
+}
+
+.sysmon-pill b {
+  color: var(--text-main);
+  font-weight: 700;
+}
+
+.sysmon-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  display: inline-block;
+}
+
+.sysmon-pill.cpu .sysmon-dot {
+  background: #38bdf8;
+  box-shadow: 0 0 8px rgba(56, 189, 248, 0.85);
+}
+
+.sysmon-pill.mem .sysmon-dot {
+  background: #c084fc;
+  box-shadow: 0 0 8px rgba(192, 132, 252, 0.85);
+}
+
+.sysmon-chart-wrap {
+  position: relative;
+  width: 100%;
+  height: 82px;
+  border-radius: 12px;
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  overflow: hidden;
+}
+
+.sysmon-canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.sysmon-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--text-muted);
+}
+
 /* ================= LIVE INDONESIA NEWS CARD ================= */
 .news-card {
-  flex: 1;
-  min-height: 0;
-  padding: 16px 18px 14px 18px;
+  flex: 1 1 0;
+  min-height: 120px;
+  padding: 12px 15px 10px 15px;
 }
 
 .news-top-row {
-  margin-bottom: 10px;
+  margin-bottom: 7px;
   flex-shrink: 0;
 }
 
@@ -837,16 +934,16 @@ body.zen-mode #zen-btn {
   overflow-y: auto;
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 6px;
   padding-right: 3px;
 }
 
 .news-item {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 9px 11px;
-  border-radius: 13px;
+  gap: 3px;
+  padding: 7px 9px;
+  border-radius: 11px;
   background: rgba(255, 255, 255, 0.065);
   border: 1px solid rgba(255, 255, 255, 0.09);
   text-align: left;
@@ -862,9 +959,9 @@ body.zen-mode #zen-btn {
 }
 
 .news-headline {
-  font-size: 12.6px;
+  font-size: 11.8px;
   font-weight: 600;
-  line-height: 1.38;
+  line-height: 1.32;
   color: var(--text-main);
   display: -webkit-box;
   -webkit-line-clamp: 2;
@@ -877,7 +974,7 @@ body.zen-mode #zen-btn {
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 10.5px;
+  font-size: 10px;
 }
 
 .news-source {
@@ -2865,23 +2962,26 @@ body.zen-mode #zen-btn {
     border-radius: 20px;
   }
   .clock-hm {
-    font-size: 62px;
-  }
-  .clock-colon {
     font-size: 56px;
   }
+  .clock-colon {
+    font-size: 50px;
+  }
   .date-line {
-    font-size: 14px;
-    margin-bottom: 10px;
+    font-size: 13.5px;
+    margin-bottom: 0;
   }
   .weather-big-temp {
-    font-size: 28px;
+    font-size: 26px;
   }
   .weather-big-icon {
-    font-size: 28px;
+    font-size: 26px;
   }
   .weather-hour-col {
-    padding: 6px 3px;
+    padding: 5px 3px;
+  }
+  .sysmon-chart-wrap {
+    height: 68px;
   }
   .cal-day {
     height: 31px;

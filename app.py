@@ -1,3 +1,4 @@
+import collections
 import ctypes
 import ctypes.wintypes as wintypes
 import datetime
@@ -573,6 +574,115 @@ def fetch_weather(force: bool = False):
         return {"ok": False, "error": str(e)}
 
 
+class _FILETIME(ctypes.Structure):
+    _fields_ = [("dwLowDateTime", ctypes.c_uint32), ("dwHighDateTime", ctypes.c_uint32)]
+
+
+class _MEMORYSTATUSEX(ctypes.Structure):
+    _fields_ = [
+        ("dwLength", ctypes.c_uint32),
+        ("dwMemoryLoad", ctypes.c_uint32),
+        ("ullTotalPhys", ctypes.c_uint64),
+        ("ullAvailPhys", ctypes.c_uint64),
+        ("ullTotalPageFile", ctypes.c_uint64),
+        ("ullAvailPageFile", ctypes.c_uint64),
+        ("ullTotalVirtual", ctypes.c_uint64),
+        ("ullAvailVirtual", ctypes.c_uint64),
+        ("ullAvailExtendedVirtual", ctypes.c_uint64),
+    ]
+
+
+class SystemMonitor:
+    """Lightweight Win32 CPU & RAM usage monitor with rolling history buffer."""
+
+    def __init__(self, max_points: int = 36):
+        self._lock = threading.Lock()
+        self._prev_times = self._read_cpu_times()
+        self._cpu_hist = collections.deque(maxlen=max_points)
+        self._mem_hist = collections.deque(maxlen=max_points)
+        self._last_sample = {"cpu": 0.0, "mem": 0.0, "memUsedGb": 0.0, "memTotalGb": 0.0}
+        self._started = False
+
+    @staticmethod
+    def _ft_to_int(ft: _FILETIME) -> int:
+        return (ft.dwHighDateTime << 32) | ft.dwLowDateTime
+
+    def _read_cpu_times(self) -> tuple[int, int, int]:
+        idle, kernel, user = _FILETIME(), _FILETIME(), _FILETIME()
+        ctypes.windll.kernel32.GetSystemTimes(ctypes.byref(idle), ctypes.byref(kernel), ctypes.byref(user))
+        return self._ft_to_int(idle), self._ft_to_int(kernel), self._ft_to_int(user)
+
+    def _read_memory(self) -> tuple[float, float, float]:
+        mem = _MEMORYSTATUSEX()
+        mem.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+        ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(mem))
+        total_gb = mem.ullTotalPhys / (1024**3)
+        used_gb = max(0.0, (mem.ullTotalPhys - mem.ullAvailPhys) / (1024**3))
+        pct = (used_gb / total_gb * 100.0) if total_gb > 0 else float(mem.dwMemoryLoad)
+        return round(pct, 1), round(used_gb, 1), round(total_gb, 1)
+
+    def sample(self) -> dict:
+        with self._lock:
+            cur = self._read_cpu_times()
+            prev = self._prev_times
+            self._prev_times = cur
+            di = cur[0] - prev[0]
+            dk = cur[1] - prev[1]
+            du = cur[2] - prev[2]
+            total = dk + du
+            cpu_pct = round(max(0.0, min(100.0, (1.0 - di / total) * 100.0)), 1) if total > 0 else self._last_sample["cpu"]
+            mem_pct, used_gb, total_gb = self._read_memory()
+            self._cpu_hist.append(cpu_pct)
+            self._mem_hist.append(mem_pct)
+            self._last_sample = {
+                "cpu": cpu_pct,
+                "mem": mem_pct,
+                "memUsedGb": used_gb,
+                "memTotalGb": total_gb,
+            }
+            return self._build_payload()
+
+    def _build_payload(self) -> dict:
+        return {
+            "ok": True,
+            "cpu": self._last_sample["cpu"],
+            "mem": self._last_sample["mem"],
+            "memUsedGb": self._last_sample["memUsedGb"],
+            "memTotalGb": self._last_sample["memTotalGb"],
+            "cores": os.cpu_count() or 1,
+            "history": {
+                "cpu": list(self._cpu_hist),
+                "mem": list(self._mem_hist),
+            },
+        }
+
+    def start_background(self, interval_sec: float = 2.0):
+        with self._lock:
+            if self._started:
+                return
+            self._started = True
+
+        def _loop():
+            time.sleep(0.35)
+            while True:
+                try:
+                    self.sample()
+                except Exception:
+                    pass
+                time.sleep(interval_sec)
+
+        threading.Thread(target=_loop, daemon=True).start()
+
+    def snapshot(self) -> dict:
+        with self._lock:
+            if self._cpu_hist:
+                return self._build_payload()
+        return self.sample()
+
+
+SYSTEM_MONITOR = SystemMonitor(max_points=36)
+
+
 NEWS_CACHE = {}
 NEWS_FEEDS = {
     "top": [
@@ -728,6 +838,9 @@ class WallboardHTTPHandler(http.server.BaseHTTPRequestHandler):
             qs = urllib.parse.parse_qs(parsed.query)
             force = qs.get("force", ["0"])[0] == "1"
             return self._send_json(fetch_weather(force=force))
+
+        if route == "/api/system":
+            return self._send_json(SYSTEM_MONITOR.snapshot())
 
         if route == "/api/news":
             qs = urllib.parse.parse_qs(parsed.query)
@@ -1043,6 +1156,7 @@ class WallboardController:
         return 18420
 
     def start_server(self):
+        SYSTEM_MONITOR.start_background(interval_sec=2.0)
         WallboardHTTPHandler.controller = self
         self.server = http.server.ThreadingHTTPServer(("127.0.0.1", self.port), WallboardHTTPHandler)
         t = threading.Thread(target=self.server.serve_forever, daemon=True)

@@ -155,20 +155,6 @@
     const name = (state.userName || 'Bestie').trim();
     document.getElementById('greeting-text').textContent = `${greet}, ${name} ✨`;
 
-    // Day progress
-    const secInDay = h24 * 3600 + now.getMinutes() * 60 + now.getSeconds();
-    const dayPct = Math.round((secInDay / 86400) * 100);
-    document.getElementById('day-pct').textContent = `${dayPct}%`;
-    document.getElementById('day-bar').style.width = `${dayPct}%`;
-
-    // Year progress
-    const startYear = new Date(now.getFullYear(), 0, 1);
-    const nextYear = new Date(now.getFullYear() + 1, 0, 1);
-    const yearPct = Math.round(((now - startYear) / (nextYear - startYear)) * 100);
-    document.getElementById('year-label').textContent = `Tahun ${now.getFullYear()}`;
-    document.getElementById('year-pct').textContent = `${yearPct}%`;
-    document.getElementById('year-bar').style.width = `${yearPct}%`;
-
     // Automatic Midnight Rollover: refresh calendar, daily quote & daily wallpaper!
     const currentKey = dateKey(now);
     if (currentKey !== lastKnownDateKey) {
@@ -2889,6 +2875,137 @@
     meetPollTimer = setInterval(pollMeetingStatus, 1000);
   }
 
+  // -------------------- Live CPU & Memory Monitor --------------------
+  let lastSysHistory = { cpu: [], mem: [] };
+
+  function renderSysMonChart(cpuSeries, memSeries) {
+    const cvs = document.getElementById('sysmon-canvas');
+    if (!cvs) return;
+    const rect = cvs.getBoundingClientRect();
+    if (rect.width < 10 || rect.height < 10) return;
+
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.round(rect.width);
+    const h = Math.round(rect.height);
+    if (cvs.width !== Math.round(w * dpr) || cvs.height !== Math.round(h * dpr)) {
+      cvs.width = Math.round(w * dpr);
+      cvs.height = Math.round(h * dpr);
+    }
+
+    const c = cvs.getContext('2d');
+    c.setTransform(dpr, 0, 0, dpr, 0, 0);
+    c.clearRect(0, 0, w, h);
+
+    const padTop = 7;
+    const padBot = 5;
+    const padLeft = 26;
+    const padRight = 6;
+    const plotW = Math.max(10, w - padLeft - padRight);
+    const plotH = Math.max(10, h - padTop - padBot);
+
+    // Subtle horizontal gridlines + axis labels
+    c.lineWidth = 1;
+    c.font = '600 9px "JetBrains Mono", monospace';
+    c.fillStyle = 'rgba(255, 255, 255, 0.36)';
+    c.textAlign = 'left';
+    c.textBaseline = 'middle';
+
+    [100, 50, 0].forEach((val) => {
+      const y = padTop + plotH * (1 - val / 100);
+      c.strokeStyle = val === 50 ? 'rgba(255, 255, 255, 0.12)' : 'rgba(255, 255, 255, 0.06)';
+      c.beginPath();
+      c.moveTo(padLeft, y);
+      c.lineTo(w - padRight, y);
+      c.stroke();
+      c.fillText(`${val}`, 4, y);
+    });
+
+    const maxSlots = 36;
+    const drawSeries = (series, strokeColor, fillTop, fillBot) => {
+      if (!Array.isArray(series) || series.length === 0) return;
+      const pts = series.slice(-maxSlots);
+      const stepX = plotW / (maxSlots - 1);
+      const startSlot = maxSlots - pts.length;
+      const coords = pts.map((v, i) => {
+        const clamped = Math.max(0, Math.min(100, Number(v) || 0));
+        return {
+          x: padLeft + (startSlot + i) * stepX,
+          y: padTop + plotH * (1 - clamped / 100),
+        };
+      });
+
+      // Area fill
+      const grad = c.createLinearGradient(0, padTop, 0, padTop + plotH);
+      grad.addColorStop(0, fillTop);
+      grad.addColorStop(1, fillBot);
+
+      c.beginPath();
+      c.moveTo(coords[0].x, padTop + plotH);
+      c.lineTo(coords[0].x, coords[0].y);
+      for (let i = 1; i < coords.length; i++) {
+        const prev = coords[i - 1];
+        const cur = coords[i];
+        const midX = (prev.x + cur.x) / 2;
+        c.quadraticCurveTo(prev.x, prev.y, midX, (prev.y + cur.y) / 2);
+      }
+      const last = coords[coords.length - 1];
+      c.lineTo(last.x, last.y);
+      c.lineTo(last.x, padTop + plotH);
+      c.closePath();
+      c.fillStyle = grad;
+      c.fill();
+
+      // Stroke line
+      c.beginPath();
+      c.moveTo(coords[0].x, coords[0].y);
+      for (let i = 1; i < coords.length; i++) {
+        const prev = coords[i - 1];
+        const cur = coords[i];
+        const midX = (prev.x + cur.x) / 2;
+        c.quadraticCurveTo(prev.x, prev.y, midX, (prev.y + cur.y) / 2);
+      }
+      c.lineTo(last.x, last.y);
+      c.strokeStyle = strokeColor;
+      c.lineWidth = 1.9;
+      c.lineJoin = 'round';
+      c.lineCap = 'round';
+      c.stroke();
+
+      // Latest sample dot
+      c.beginPath();
+      c.arc(last.x, last.y, 2.7, 0, Math.PI * 2);
+      c.fillStyle = strokeColor;
+      c.fill();
+    };
+
+    drawSeries(memSeries, '#c084fc', 'rgba(192, 132, 252, 0.24)', 'rgba(192, 132, 252, 0.01)');
+    drawSeries(cpuSeries, '#38bdf8', 'rgba(56, 189, 248, 0.28)', 'rgba(56, 189, 248, 0.01)');
+  }
+
+  async function loadSystemMetrics() {
+    try {
+      const res = await fetch('/api/system');
+      const d = await res.json();
+      if (!d || !d.ok) return;
+
+      const cpuEl = document.getElementById('sys-cpu-val');
+      const memEl = document.getElementById('sys-mem-val');
+      const memDetEl = document.getElementById('sys-mem-detail');
+      const cpuDetEl = document.getElementById('sys-cpu-detail');
+
+      if (cpuEl) cpuEl.textContent = `${Math.round(d.cpu)}%`;
+      if (memEl) memEl.textContent = `${Math.round(d.mem)}%`;
+      if (memDetEl) memDetEl.textContent = `RAM ${d.memUsedGb} / ${d.memTotalGb} GB`;
+      if (cpuDetEl) cpuDetEl.textContent = `${d.cores || 1} Core · Live`;
+
+      lastSysHistory = {
+        cpu: (d.history && d.history.cpu) || [d.cpu],
+        mem: (d.history && d.history.mem) || [d.mem],
+      };
+      renderSysMonChart(lastSysHistory.cpu, lastSysHistory.mem);
+    } catch {}
+  }
+
   // -------------------- Boot --------------------
   async function boot() {
     try {
@@ -2936,6 +3053,9 @@
     setInterval(checkMeetingReminders, 3000);
     loadWeather();
     setInterval(loadWeather, 1800000);
+    loadSystemMetrics();
+    setInterval(loadSystemMetrics, 2000);
+    window.addEventListener('resize', () => renderSysMonChart(lastSysHistory.cpu, lastSysHistory.mem));
   }
 
   boot();

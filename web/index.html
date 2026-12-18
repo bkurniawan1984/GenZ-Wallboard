@@ -103,39 +103,21 @@
 
     <!-- Main 3-Column Bento Grid -->
     <main class="bento-grid">
-      <!-- LEFT COLUMN: Clock + Focus Timer + Quote -->
+      <!-- LEFT COLUMN: Clock + Weather 5h + CPU/RAM Monitor + News -->
       <section class="bento-col col-left">
         <!-- Hero Clock Card -->
         <article class="bento-card clock-card">
-          <div class="card-top-row">
-            <span class="micro-tag">LOCAL TIME · WIB</span>
-          </div>
-
-          <div class="clock-display" id="clock-display">
-            <span class="clock-hm" id="clock-hour">10</span><span class="clock-colon">:</span><span class="clock-hm" id="clock-min">38</span>
-            <div class="clock-side">
-              <span class="clock-sec" id="clock-sec">00</span>
+          <div class="clock-main-row">
+            <div class="clock-display" id="clock-display">
+              <span class="clock-hm" id="clock-hour">10</span><span class="clock-colon">:</span><span class="clock-hm" id="clock-min">38</span>
+              <div class="clock-side">
+                <span class="clock-sec" id="clock-sec">00</span>
+              </div>
             </div>
+            <span class="micro-tag clock-tz-tag">LOCAL TIME<br />WIB</span>
           </div>
 
           <div class="date-line" id="date-line">Senin, 30 November 2026</div>
-
-          <div class="progress-stack">
-            <div class="progress-item">
-              <div class="progress-meta">
-                <span>Hari ini</span>
-                <span id="day-pct">0%</span>
-              </div>
-              <div class="progress-track"><div class="progress-fill" id="day-bar"></div></div>
-            </div>
-            <div class="progress-item">
-              <div class="progress-meta">
-                <span id="year-label">Tahun 2026</span>
-                <span id="year-pct">0%</span>
-              </div>
-              <div class="progress-track"><div class="progress-fill alt" id="year-bar"></div></div>
-            </div>
-          </div>
         </article>
 
         <!-- Local Weather & 5-Hour Forecast Card -->
@@ -161,6 +143,24 @@
 
           <div class="weather-hourly-grid" id="weather-hourly-grid">
             <div class="agenda-empty">Memuat prakiraan 5 jam ke depan...</div>
+          </div>
+        </article>
+
+        <!-- Live CPU & Memory Load Graph Card -->
+        <article class="bento-card sysmon-card">
+          <div class="card-top-row sysmon-top-row">
+            <span class="micro-tag">CPU & MEMORY</span>
+            <div class="sysmon-pills">
+              <span class="sysmon-pill cpu"><i class="sysmon-dot"></i>CPU <b id="sys-cpu-val">--%</b></span>
+              <span class="sysmon-pill mem"><i class="sysmon-dot"></i>RAM <b id="sys-mem-val">--%</b></span>
+            </div>
+          </div>
+          <div class="sysmon-chart-wrap">
+            <canvas id="sysmon-canvas" class="sysmon-canvas"></canvas>
+          </div>
+          <div class="sysmon-footer">
+            <span id="sys-mem-detail">RAM -- / -- GB</span>
+            <span id="sys-cpu-detail">Live 2s</span>
           </div>
         </article>
 
